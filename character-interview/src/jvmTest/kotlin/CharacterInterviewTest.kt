@@ -312,6 +312,33 @@ class CharacterInterviewTest {
 		assertEquals("A ```span``` here", entryWith("A ```span``` here"))
 	}
 
+	/** Text whose code starts on a list item's or a quote's first line, and so ends with it: none is left open. */
+	private val contained = listOf(
+		"- ```\n  salt\n  ```",
+		"1. ~~~\n   salt\n   ~~~",
+		"- ```\n  salt\n\n  rope\n  ```\n\nAfter",
+		"- ```\n  salt",
+		"- ```\n  salt\nAfter",
+		"> ```\n> salt",
+		"> - ```\n>   salt\n>   ```",
+	)
+
+	@Test
+	fun `code that ends with its list item or quote in an answer is left as it is`() {
+		for (answer in contained) assertEquals(answer, entryWith(answer))
+	}
+
+	@Test
+	fun `a fence an answer opens after a list item's code is closed`() {
+		assertEquals("- ```\n  salt\n```\nrope\n```", entryWith("- ```\n  salt\n```\nrope"))
+	}
+
+	@Test
+	fun `a heading after a list item's code sits under its page's, and one in the code is kept`() {
+		assertEquals("- ```\n  # kept\n  ```\n### Later", entryWith("- ```\n  # kept\n  ```\n# Later"))
+		assertEquals("- ```\n  # kept\n### Later", entryWith("- ```\n  # kept\n# Later"))
+	}
+
 	@Test
 	fun `text over a line of equals signs is a heading under its page's`() {
 		assertEquals("### Names\n\nMara.\n\n#### Later", entryWith("Names\n===\n\nMara.\n\n## Later"))
@@ -401,6 +428,16 @@ class CharacterInterviewTest {
 		assertEquals("```\nsalt\n```\n\n", before("```\nsalt\n```"))
 		// In a list item, a fence that is not indented would end the item and open another.
 		assertEquals("- Cargo\n  ```\n  salt\n  ```\n\n", before("- Cargo\n  ```\n  salt"))
+	}
+
+	@Test
+	fun `code that ends with its list item or quote in an entry is left as it is`() {
+		for (text in contained) assertEquals("$text\n\n", before(text))
+	}
+
+	@Test
+	fun `a fence on a line of its own under a list item runs past the item, as Hammer reads it`() {
+		assertEquals("- Cargo\n  ```\n  salt\n\nAfter\n  ```\n\n", before("- Cargo\n  ```\n  salt\n\nAfter"))
 	}
 
 	@Test
