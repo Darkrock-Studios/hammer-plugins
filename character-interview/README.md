@@ -32,19 +32,18 @@ Written in Kotlin. It asks for `entry.create`, and for `entry.read` and `entry.u
 existing entry.
 
 - **First page:** where the answers go is the manifest's only field. Fields cannot show or hide others,
-  so the name and the picker are on a page of their own. Hammer keeps no run when its manifest's page is
-  closed as it opened, as it would for a first page the plugin replied with.
+  so the name or the picker is on the next page. It is the manifest's because Hammer keeps no run when
+  that page is closed untouched, but would keep one for a page the plugin replied with.
 - **Picking an entry:** an `entity` field with `kinds = ["entry"]` and `entry_types = ["person"]`.
 - **Adding to an entry:** `entry.update` replaces the whole text, so the entry is read again just before
   it. A code fence the entry leaves open is closed first. An edit of the entry left open in Hammer does
   not pick up the answers, and saving it overwrites them.
-
 - **Pages:** a page per heading of the interview, titled like "Mara: Wants and fears (2 of 4)". Back
   has `validate = false`, so it never stops on a field.
 - **State:** every page's `state` is the whole run (the name or the entry picked, the interview, the
-  page, and every answer by interview and question), so each call starts from the request alone. The manifest has
-  `keep = true`, so Hammer keeps a run the user leaves. A `state` the plugin cannot read starts again
-  on the first page, keeping what it can.
+  page, and every answer by interview and question), so each call starts from the request alone. The
+  manifest has `keep = true`, so Hammer keeps a run the user leaves. A `state` the plugin cannot read
+  starts again on the first page, keeping what it can.
 - **Text fields:** each question is a `plain` multiline field, since a rich editor per question
   repeats its format bar down the page.
 - **Errors:** a name Hammer would refuse for an entry, no entry picked, and a failed operation reply

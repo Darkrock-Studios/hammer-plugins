@@ -394,6 +394,8 @@ class CharacterInterviewTest {
 	fun `a code fence an entry leaves open is closed before the interview`() {
 		assertEquals("Code:\n~~~~\n~~~\nsalt\n~~~~\n\n", before("Code:\n~~~~\n~~~\nsalt"))
 		assertEquals("```\nsalt\n```\n\n", before("```\nsalt\n```"))
+		// In a list item, a fence that is not indented would end the item and open another.
+		assertEquals("- Cargo\n  ```\n  salt\n  ```\n\n", before("- Cargo\n  ```\n  salt"))
 	}
 
 	@Test

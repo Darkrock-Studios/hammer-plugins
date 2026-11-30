@@ -397,9 +397,17 @@ private fun append(project: String, interview: Interview): ActionReply {
 	}
 }
 
-/** [text] with [added] after a blank line, closing a code fence it leaves open, which would take [added] in. */
+/**
+ * [text] with [added] after a blank line, closing a code fence it leaves open, which would take [added] in.
+ * It is closed at the indent it opened with: in a list item, one further out would open another fence.
+ */
 private fun appended(text: String, added: String): String {
 	if (text.isBlank()) return added
-	val fence = text.lines().fold(null, ::fenceAfter)
-	return text.trimEnd() + (if (fence != null) "\n$fence" else "") + "\n\n" + added
+	var fence: String? = null
+	var indent = ""
+	for (line in text.lines()) {
+		if (fence == null) indent = line.takeWhile { it == ' ' }
+		fence = fenceAfter(fence, line)
+	}
+	return text.trimEnd() + (if (fence != null) "\n$indent$fence" else "") + "\n\n" + added
 }
