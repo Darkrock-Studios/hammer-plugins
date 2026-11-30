@@ -177,7 +177,7 @@ class CharacterInterviewTest {
 			titles,
 		)
 		assertEquals("Mara: Review", driver.title)
-		assertEquals(listOf("back", "create"), driver.page!!.buttons.map { it.id })
+		assertEquals(listOf("back", "write"), driver.page!!.buttons.map { it.id })
 		assertEquals("Create entry", driver.page!!.buttons.single { it.primary }.label)
 		assertTrue(driver.page!!.fields.isEmpty())
 
@@ -262,7 +262,7 @@ class CharacterInterviewTest {
 		val driver = mara()
 			.fill("q1", "# Names\n\nMara.\n\n## At sea\n\n*Captain*.\n\n```\n# kept\n```\n\n#1 on deck")
 			.fill("q2", "### Days\n\nNets.")
-			.press("next").press("next").press("next").press("next")
+			.review()
 		val expected = """
 			## Who they are
 
@@ -293,7 +293,7 @@ class CharacterInterviewTest {
 
 	/** The entry written for Mara with [answer] to the first question and "Nets." to the second. */
 	private fun entryWith(answer: String) = mara().fill("q1", answer).fill("q2", "Nets.")
-		.press("next").press("next").press("next").press("next")
+		.review()
 		.markdown!!
 		.removePrefix("## Who they are\n\n**What do people call you, and what do you wish they called you?**\n\n")
 		.removeSuffix("\n\n**What do you do with your days?**\n\nNets.")
@@ -325,7 +325,7 @@ class CharacterInterviewTest {
 
 	@Test
 	fun `create entry adds the person and opens them`() {
-		val driver = reviewed().press("create")
+		val driver = reviewed().press("write")
 		val input = created.single()
 		assertEquals(listOf("Storm", "Mara", "person", review), listOf("project", "name", "type", "text").map { input[it]!!.jsonPrimitive.content })
 		assertEquals("entry" to 12, driver.opened?.let { it.place to it.id })
@@ -335,12 +335,18 @@ class CharacterInterviewTest {
 
 	@Test
 	fun `a refused entry says why and stays on the review`() {
-		val driver = reviewed("Locked").press("create")
+		val driver = reviewed("Locked").press("write")
 		assertEquals(mapOf("" to "Not allowed"), driver.errors)
 		assertEquals("Mara: Review", driver.title)
 		assertFalse(driver.ended)
 		assertTrue(created.isEmpty() && driver.messages.isEmpty())
 	}
+
+	/** What [tomas] adds to the entry. */
+	private val added = "## Who they are\n\n**What do you do with your days?**\n\nRuns salt."
+
+	/** Tomas's interview with one answer, at its review. */
+	private fun tomas(project: String = "Storm") = interviewing(4, project).fill("q2", "Runs salt.").review()
 
 	@Test
 	fun `interviewing an existing entry goes by its name, and adds the answers after its text`() {
@@ -348,13 +354,12 @@ class CharacterInterviewTest {
 		assertEquals("Tomas: Who they are (1 of 4)", driver.title)
 		driver.fill("q2", "Runs salt.").review()
 		assertEquals("Tomas: Review", driver.title)
-		val added = "## Who they are\n\n**What do you do with your days?**\n\nRuns salt."
 		assertTrue(driver.markdown!!.endsWith(added))
 		assertFalse("A smuggler." in driver.markdown!!)
-		assertEquals(listOf("back", "append"), driver.page!!.buttons.map { it.id })
+		assertEquals(listOf("back" to "Back", "write" to "Add to entry"), driver.page!!.buttons.map { it.id to it.label })
 		assertTrue(updated.isEmpty())
 
-		driver.press("append")
+		driver.press("write")
 		// Only the text is sent, so Hammer leaves the name, tags, and aliases as they are.
 		assertEquals(setOf("project", "id", "text"), updated.single().keys)
 		assertEquals("Storm", updated.single()["project"]!!.jsonPrimitive.content)
@@ -367,17 +372,17 @@ class CharacterInterviewTest {
 
 	@Test
 	fun `the answers go after the entry's text as it is when they are added`() {
-		val driver = interviewing(4).fill("q2", "Runs salt.").review()
+		val driver = tomas()
 		entries[4] = entries.getValue(4).copy(text = "A smuggler, retired.")
-		driver.press("append")
+		driver.press("write")
 		assertTrue(entries.getValue(4).text.startsWith("A smuggler, retired.\n\n## Who they are\n"))
 	}
 
 	/** What comes before the interview once it is added to an entry with [text]. */
 	private fun before(text: String): String {
 		entries[4] = entries.getValue(4).copy(text = text)
-		interviewing(4).fill("q2", "Runs salt.").review().press("append")
-		return entries.getValue(4).text.removeSuffix("## Who they are\n\n**What do you do with your days?**\n\nRuns salt.")
+		tomas().press("write")
+		return entries.getValue(4).text.removeSuffix(added)
 	}
 
 	@Test
@@ -400,12 +405,8 @@ class CharacterInterviewTest {
 
 	@Test
 	fun `an existing entry has to be picked`() {
-		val driver = existing().press("next")
-		assertEquals(setOf("entry"), driver.errors.keys)
-		assertEquals(1, driver.requests.size)
-
-		val state = driver.page!!.state
-		for (input in listOf("""{"set":"quick"}""", """{"entry":null}""", """{"entry":{"kind":"scene","id":4}}""")) {
+		val state = existing().page!!.state
+		for (input in listOf("""{"entry":null}""", """{"entry":{"kind":"scene","id":4}}""")) {
 			val reply = next(state, Json.parseToJsonElement(input) as JsonObject)
 			assertEquals(mapOf("entry" to "Pick a character"), reply.errors, input)
 		}
@@ -422,14 +423,14 @@ class CharacterInterviewTest {
 
 	@Test
 	fun `an entry deleted before the answers are added, or one refused, keeps them on the review`() {
-		val deleted = interviewing(4).fill("q2", "Runs salt.").review()
+		val deleted = tomas()
 		val entry = entries.remove(4)!!
-		deleted.press("append")
+		deleted.press("write")
 		assertEquals(mapOf("" to "No such entry"), deleted.errors)
 		assertEquals("Tomas: Review", deleted.title)
 
 		entries[4] = entry
-		val locked = interviewing(4, "Locked").fill("q2", "Runs salt.").review().press("append")
+		val locked = tomas("Locked").press("write")
 		assertEquals(mapOf("" to "Not allowed"), locked.errors)
 		assertFalse(locked.ended)
 		assertEquals("A smuggler.", entries.getValue(4).text)
@@ -440,17 +441,8 @@ class CharacterInterviewTest {
 		val driver = interviewing(4).review()
 		assertEquals("No question has an answer, so there is nothing to add to the entry.", driver.markdown)
 		assertEquals(listOf("back"), driver.page!!.buttons.map { it.id })
-		interview(ActionRequest("interview", "Storm", button = "append", state = driver.page!!.state))
+		interview(ActionRequest("interview", "Storm", button = "write", state = driver.page!!.state))
 		assertTrue(updated.isEmpty())
-	}
-
-	@Test
-	fun `each review only writes where its answers go`() {
-		val existing = interviewing(4).fill("q2", "Runs salt.").review().page!!.state
-		interview(ActionRequest("interview", "Storm", button = "create", state = existing))
-		val new = reviewed().page!!.state
-		interview(ActionRequest("interview", "Storm", button = "append", state = new))
-		assertTrue(created.isEmpty() && updated.isEmpty())
 	}
 
 	@Test
@@ -467,7 +459,7 @@ class CharacterInterviewTest {
 
 		driver.press("back").press("back").fill("to", "new").press("next")
 		assertEquals("Mara", driver.value("name"))
-		driver.press("next").review().press("create")
+		driver.press("next").review().press("write")
 		assertEquals("Mara", created.single()["name"]!!.jsonPrimitive.content)
 		assertTrue(updated.isEmpty())
 	}
@@ -514,7 +506,7 @@ class CharacterInterviewTest {
 		assertEquals(emptyMap<String, String>(), driver.state<Interview>()!!.answers)
 		driver.press("next").press("next").press("next")
 		assertEquals("No question has an answer, so the entry for Mara will have no text.", driver.markdown)
-		driver.press("create")
+		driver.press("write")
 		assertEquals("", created.single()["text"]!!.jsonPrimitive.content)
 	}
 

@@ -70,27 +70,29 @@ private class Character(val name: String = "", val entry: EntityRef? = null, val
 private val QuestionSet.reviewStep get() = FIRST_QUESTIONS + pages.size
 
 fun interview(request: ActionRequest): ActionReply {
-	// No button: Run on the manifest's page.
-	val button = request.button
-		?: return show(Interview("", DEFAULT_SET, DESTINATION).taking(request).copy(step = CHARACTER))
-	val saved = request.state<Interview>()
-	if (saved == null || saved.set !in SETS || saved.step !in DESTINATION..questionSet(saved.set).reviewStep) {
-		return ActionReply(
-			destinationPage(recover(request.state, saved)),
-			"This interview could not carry on from where it was left, so it starts again here",
-		)
-	}
+	// No button: Run on the manifest's page, which is Next on the first page of a new run.
+	val button = request.button ?: "next"
+	val saved = (if (request.button == null) Interview("", DEFAULT_SET, DESTINATION) else request.state<Interview>())
+		?: return restart(recover(request.state))
+	if (saved.set !in SETS) return restart(saved.copy(set = DEFAULT_SET))
+	val review = questionSet(saved.set).reviewStep
+	if (saved.step !in DESTINATION..review) return restart(saved)
 	val interview = saved.taking(request)
-	val review = questionSet(interview.set).reviewStep
 	return when {
 		button == "back" -> show(interview.copy(step = maxOf(interview.step - 1, DESTINATION)))
 		button == "next" && interview.step == CHARACTER -> begin(request.project, interview)
 		button == "next" -> show(interview.copy(step = minOf(interview.step + 1, review)))
-		button == "create" && interview.step == review && !interview.existing -> create(request.project, interview)
-		button == "append" && interview.step == review && interview.existing -> append(request.project, interview)
+		button == "write" && interview.step == review ->
+			if (interview.existing) append(request.project, interview) else create(request.project, interview)
 		else -> show(interview)
 	}
 }
+
+/** [interview] back on the first page, saying that it could not carry on. */
+private fun restart(interview: Interview) = ActionReply(
+	destinationPage(interview.copy(step = DESTINATION)),
+	"This interview could not carry on from where it was left, so it starts again here",
+)
 
 /** This run with what [request] has for the page it is on. */
 private fun Interview.taking(request: ActionRequest): Interview = when (step) {
@@ -113,7 +115,7 @@ private fun begin(project: String, interview: Interview): ActionReply {
 	return try {
 		show(interview.copy(entryName = Hammer.entry.read(project, entry.id).name, step = FIRST_QUESTIONS))
 	} catch (e: OperationException) {
-		ActionReply(errors = mapOf("entry" to (e.message ?: "Hammer could not read that entry")))
+		ActionReply(errors = mapOf("entry" to e.message.orEmpty()))
 	}
 }
 
@@ -162,11 +164,8 @@ private fun Interview.answering(input: JsonObject): Interview {
 	return copy(answers = answers)
 }
 
-/**
- * What a [state] that is not a run of a set this plugin has still says, back on the first page: the name,
- * the set if it still exists, and the answers; and where they go, when it could be read as [saved].
- */
-private fun recover(state: JsonElement?, saved: Interview?): Interview {
+/** What a [state] that does not read as a run still says: the name, the set if it still exists, and the answers. */
+private fun recover(state: JsonElement?): Interview {
 	val fields = state as? JsonObject
 	fun text(value: JsonElement?) = (value as? JsonPrimitive)?.takeIf { it.isString }?.content
 	val answers = (fields?.get("answers") as? JsonObject)?.entries?.mapNotNull { (key, value) -> text(value)?.let { key to it } }
@@ -175,8 +174,6 @@ private fun recover(state: JsonElement?, saved: Interview?): Interview {
 		text(fields?.get("set"))?.takeIf { it in SETS } ?: DEFAULT_SET,
 		DESTINATION,
 		answers.orEmpty().toMap(),
-		saved?.existing ?: false,
-		saved?.entry,
 	)
 }
 
@@ -253,19 +250,19 @@ private fun questionPage(interview: Interview, set: QuestionSet): Page {
  */
 private fun reviewPage(interview: Interview, set: QuestionSet): Page {
 	val text = entryText(interview, set)
-	val write = when {
-		!interview.existing -> Button("create", "Create entry", primary = true)
-		text.isNotEmpty() -> Button("append", "Add to entry", primary = true)
-		else -> null
+	val (markdown, write) = when {
+		!interview.existing ->
+			text.ifEmpty { "No question has an answer, so the entry for ${interview.name} will have no text." } to "Create entry"
+		text.isEmpty() -> "No question has an answer, so there is nothing to add to the entry." to null
+		else -> "*This will be added to the end of the entry, after the text it already has.*\n\n$text" to "Add to entry"
 	}
 	return Page(
 		title = "${interview.character}: Review",
-		markdown = when {
-			!interview.existing -> text.ifEmpty { "No question has an answer, so the entry for ${interview.name} will have no text." }
-			text.isEmpty() -> "No question has an answer, so there is nothing to add to the entry."
-			else -> "*This will be added to the end of the entry, after the text it already has.*\n\n$text"
-		},
-		buttons = listOfNotNull(Button("back", "Back", validate = false), write),
+		markdown = markdown,
+		buttons = listOfNotNull(
+			Button("back", "Back", validate = false),
+			write?.let { Button("write", it, primary = true) },
+		),
 		state = stateOf(interview),
 	)
 }
@@ -378,7 +375,7 @@ private fun create(project: String, interview: Interview): ActionReply = try {
 	val entry = Hammer.entry.create(project, interview.name, EntryKind.Person, text)
 	ActionReply(message = "Added ${interview.name} to the encyclopedia", open = Open("entry", entry.id))
 } catch (e: OperationException) {
-	ActionReply(errors = mapOf("" to (e.message ?: "Hammer could not add ${interview.name}")))
+	ActionReply(errors = mapOf("" to e.message.orEmpty()))
 }
 
 /** Adds the answers to the end of the entry picked, or shows the review again when there are none. */
@@ -393,7 +390,7 @@ private fun append(project: String, interview: Interview): ActionReply {
 		Hammer.entry.update(project, id, appended(entry.text, added))
 		ActionReply(message = "Added the interview to ${entry.name}", open = Open("entry", id))
 	} catch (e: OperationException) {
-		ActionReply(errors = mapOf("" to (e.message ?: "Hammer could not add to ${interview.entryName}")))
+		ActionReply(errors = mapOf("" to e.message.orEmpty()))
 	}
 }
 
