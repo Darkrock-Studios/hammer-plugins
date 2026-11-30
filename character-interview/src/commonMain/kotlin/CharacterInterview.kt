@@ -286,19 +286,14 @@ fun entryText(interview: Interview, set: QuestionSet): String = buildString {
  */
 private fun answerMarkdown(answer: String): String {
 	val lines = answer.lines()
-	val fenced = BooleanArray(lines.size)
+	val fences = readFences(lines)
+	val fenced = fences.fenced
 	val levels = IntArray(lines.size)
 	// The lines of each heading over a line of `=`, and those lines of `=`.
 	val setext = BooleanArray(lines.size)
 	val underlines = BooleanArray(lines.size)
-	var fence: String? = null
 	for ((index, line) in lines.withIndex()) {
-		val open = fence
-		fence = fenceAfter(open, line)
-		if (open != null || fence != null) {
-			fenced[index] = true
-			continue
-		}
+		if (fenced[index]) continue
 		levels[index] = headingLevel(line)
 		if (!SETEXT_EQUALS.matches(line)) continue
 		var first = index
@@ -327,7 +322,7 @@ private fun answerMarkdown(answer: String): String {
 			}
 		}
 	}
-	return nested.joinToString("\n") + if (fence != null) "\n$fence" else ""
+	return nested.joinToString("\n") + fences.closing
 }
 
 /** The level of the ATX heading [line] is, or 0 when it is not one: up to three spaces, `#` to `######`, then a space or nothing. */
@@ -348,9 +343,61 @@ private fun fenceMarker(line: String): String? {
 	return run.takeIf { it.length >= 3 && !(run[0] == '`' && text.indexOf('`', run.length) >= 0) }
 }
 
-/** The fence open after [line], when [open] was before it; null for none. */
-private fun fenceAfter(open: String?, line: String): String? =
-	if (open == null) fenceMarker(line) else open.takeUnless { closesFence(line, it) }
+/**
+ * Which of a text's lines are [fenced], in a code fence or its markers, and the line [closing] a fence left
+ * open, after a line break; empty when there is none.
+ */
+private class Fences(val fenced: BooleanArray, val closing: String)
+
+/** The fences in [lines], as Hammer's editor (ComposeTextEditor's walkFences) reads them. */
+private fun readFences(lines: List<String>): Fences {
+	val fenced = BooleanArray(lines.size)
+	var open: Fence? = null
+	for ((index, line) in lines.withIndex()) {
+		val fence = open
+		val body = fence?.contentOf(line)
+		if (fence == null || body == null) {
+			open = openedFence(line)
+			fenced[index] = open != null
+		} else {
+			fenced[index] = true
+			if (closesFence(body, fence.marker)) open = null
+		}
+	}
+	return Fences(fenced, open?.closing?.let { "\n$it" }.orEmpty())
+}
+
+/** The fence [line] opens, or null. */
+private fun openedFence(line: String): Fence? {
+	val container = FENCE_CONTAINER.find(line)!!
+	val rest = line.substring(container.value.length)
+	return fenceMarker(rest)?.let { marker ->
+		Fence(marker, rest.takeWhile { it == ' ' }, container.groupValues[1].count { it == '>' }, container.groupValues[2].length)
+	}
+}
+
+/**
+ * A fence opened with [marker] after [indent], inside so many [quotes] and a list item whose content starts at
+ * [itemOffset] (0 for none). Hammer only takes a fence to be in a list item when it opens on the item's first
+ * line; one on a line of its own below that runs on past the item.
+ */
+private class Fence(val marker: String, private val indent: String, private val quotes: Int, private val itemOffset: Int) {
+	/** The line that closes it, or null when its quote or list item does: a closing line after that would open another. */
+	val closing: String? get() = if (quotes == 0 && itemOffset == 0) indent + marker else null
+
+	/** [line] without the markers and indent of what the fence is in, or null when that has ended. */
+	fun contentOf(line: String): String? {
+		// The same as ` {0,3}>[ ]?` for each quote, but with one way to match the spaces between two: with two
+		// ways, a line that does not match takes twice as long for each quote.
+		val quoted = if (quotes == 0) "" else Regex("^ {0,3}>(?: {0,4}>){${quotes - 1}}[ ]?").find(line)?.value ?: return null
+		val body = line.substring(quoted.length)
+		val ended = body.isNotBlank() && body.length - body.trimStart(' ').length < itemOffset
+		return if (ended) null else body.drop(itemOffset)
+	}
+}
+
+/** Quote markers, then a list item's marker, that a fence opens after. */
+private val FENCE_CONTAINER = Regex("""^((?: {0,3}>[ ]?)*)([ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+)?""")
 
 /** Whether [line] closes the fence [open] opened: as long a run of its character or longer, and nothing else. */
 private fun closesFence(line: String, open: String): Boolean {
@@ -394,17 +441,8 @@ private fun append(project: String, interview: Interview): ActionReply {
 	}
 }
 
-/**
- * [text] with [added] after a blank line, closing a code fence it leaves open, which would take [added] in.
- * It is closed at the indent it opened with: in a list item, one further out would open another fence.
- */
+/** [text] with [added] after a blank line, closing a code fence it leaves open, which would take [added] in. */
 private fun appended(text: String, added: String): String {
 	if (text.isBlank()) return added
-	var fence: String? = null
-	var indent = ""
-	for (line in text.lines()) {
-		if (fence == null) indent = line.takeWhile { it == ' ' }
-		fence = fenceAfter(fence, line)
-	}
-	return text.trimEnd() + (if (fence != null) "\n$indent$fence" else "") + "\n\n" + added
+	return text.trimEnd() + readFences(text.lines()).closing + "\n\n" + added
 }

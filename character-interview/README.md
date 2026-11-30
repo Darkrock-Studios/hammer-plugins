@@ -51,6 +51,8 @@ existing entry.
 - **Open:** Create entry and Add to entry reply with `open` for the entry, which ends the run.
 - **Answers** go into the entry as typed, except that their headings move down until the highest is
   `###`, so an answer cannot start a section of the entry, and a code fence left open is closed.
+- **Code fences** are read as Hammer's editor reads them (`walkFences` in ComposeTextEditor), which
+  differs from CommonMark: a fence belongs to a list item only when it opens on the item's first line.
 - **Interviews** are markdown files in `resources/sets/<id>.md`: a `## Heading` per page, an optional
   paragraph under it as the page's intro, and a `- ` bullet per question. Adding one is a file there
   and an entry in `SETS` in `CharacterInterview.kt`.
