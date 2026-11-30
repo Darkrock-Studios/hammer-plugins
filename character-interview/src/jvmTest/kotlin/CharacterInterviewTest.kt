@@ -328,6 +328,12 @@ class CharacterInterviewTest {
 		for (answer in contained) assertEquals(answer, entryWith(answer))
 	}
 
+	@Test(timeout = 5000)
+	fun `code in deeply nested quotes is read quickly when a line leaves one of them`() {
+		val answer = "> ".repeat(60) + "```\n" + "> ".repeat(59) + "salt"
+		assertEquals(answer, entryWith(answer))
+	}
+
 	@Test
 	fun `a fence an answer opens after a list item's code is closed`() {
 		assertEquals("- ```\n  salt\n```\nrope\n```", entryWith("- ```\n  salt\n```\nrope"))

@@ -387,7 +387,9 @@ private class Fence(val marker: String, private val indent: String, private val 
 
 	/** [line] without the markers and indent of what the fence is in, or null when that has ended. */
 	fun contentOf(line: String): String? {
-		val quoted = if (quotes == 0) "" else Regex("^(?: {0,3}>[ ]?){$quotes}").find(line)?.value ?: return null
+		// The same as ` {0,3}>[ ]?` for each quote, but with one way to match the spaces between two: with two
+		// ways, a line that does not match takes twice as long for each quote.
+		val quoted = if (quotes == 0) "" else Regex("^ {0,3}>(?: {0,4}>){${quotes - 1}}[ ]?").find(line)?.value ?: return null
 		val body = line.substring(quoted.length)
 		val ended = body.isNotBlank() && body.length - body.trimStart(' ').length < itemOffset
 		return if (ended) null else body.drop(itemOffset)
