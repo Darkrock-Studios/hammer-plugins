@@ -1,6 +1,6 @@
 id = "real-names"
 name = "Real-world names"
-version = "0.1.0"
+version = "1.0.0"
 api = 1
 description = "Suggests real names from a culture and a decade of birth, as common as they were then, and adds the ones you pick to the encyclopedia as people."
 
