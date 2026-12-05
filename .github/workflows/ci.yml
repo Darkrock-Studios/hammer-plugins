@@ -1,6 +1,6 @@
 name: CI
 
-# Tests and builds every plugin with the repo's own test.sh and build.sh, against the SDK's main, and
+# Tests and builds every plugin with the repo's own test.sh and build.sh, against the SDK's v1.0.0, and
 # keeps the packages as the run's plugins artifact.
 on:
   push:
