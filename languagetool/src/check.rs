@@ -184,6 +184,32 @@ pub fn batches(paragraphs: &[(usize, &str)], limit: usize) -> Vec<Batch> {
     batches
 }
 
+/// Closing quotes and brackets that can follow a sentence's end.
+const CLOSERS: &[char] = &['"', '\'', '”', '’', '»', '›', ')', ']'];
+
+/// Whether `text`, without trailing space, ends a sentence: a full stop, question or exclamation mark,
+/// or ellipsis, or a dash before a closing quote, as speech cut off ends.
+fn ends_sentence(text: &str) -> bool {
+    let unclosed = text.trim_end_matches(CLOSERS);
+    unclosed.ends_with(['.', '!', '?', '…']) || (unclosed.len() < text.len() && unclosed.ends_with(['—', '–']))
+}
+
+/// The start of `text` through the end of its last finished sentence, when a sentence not yet finished
+/// follows it, as while the writer types at the end of a paragraph. None when the paragraph ends a
+/// sentence, or has no finished sentence before its last.
+pub fn finished_part(text: &str) -> Option<&str> {
+    let text = text.trim_end();
+    if ends_sentence(text) {
+        return None;
+    }
+    // The last space that follows a sentence's end.
+    text.char_indices()
+        .filter(|(_, it)| it.is_whitespace())
+        .map(|(at, _)| text[..at].trim_end())
+        .filter(|before| !before.is_empty() && ends_sentence(before))
+        .last()
+}
+
 /// Hammer's own spell check underlines these already.
 fn is_spelling(found: &Match) -> bool {
     found.rule.issue_type == "misspelling" && found.rule.category.id == "TYPOS"
@@ -231,11 +257,12 @@ fn utf16_byte_offsets(text: &str) -> Vec<Option<usize>> {
     offsets
 }
 
-/// Each of the batch's parts' issues, in the order of its parts. A match that runs past its
+/// Each of the batch's parts' issues, in the order of its parts, `paragraphs` holding the text each was
+/// sent as. A match that runs past its
 /// paragraph, or starts or ends inside a character, is dropped.
-pub fn issues(batch: &Batch, paragraphs: &[String], response: &CheckResponse) -> Vec<Vec<Issue>> {
+pub fn issues(batch: &Batch, paragraphs: &[impl AsRef<str>], response: &CheckResponse) -> Vec<Vec<Issue>> {
     let mut found: Vec<Vec<Issue>> = batch.parts.iter().map(|_| Vec::new()).collect();
-    let offsets: Vec<_> = batch.parts.iter().map(|part| utf16_byte_offsets(&paragraphs[part.paragraph])).collect();
+    let offsets: Vec<_> = batch.parts.iter().map(|part| utf16_byte_offsets(paragraphs[part.paragraph].as_ref())).collect();
     for found_match in response.matches.iter().filter(|it| !is_spelling(it)) {
         let Some(index) = batch.parts.iter().rposition(|part| part.start <= found_match.offset) else { continue };
         let part = &batch.parts[index];
@@ -375,6 +402,20 @@ mod tests {
         let response: CheckResponse = serde_json::from_value(json!({"matches": [matched(6, 3, "grammar", "GRAMMAR", &["is"])]})).unwrap();
         let issue = &issues(batch, &paragraphs, &response)[0][0];
         assert_eq!(&paragraphs[0][issue.start..issue.end], "are");
+    }
+
+    #[test]
+    fn a_sentence_being_typed_leaves_the_finished_ones() {
+        assert_eq!(finished_part("She left. He sta"), Some("She left."));
+        assert_eq!(finished_part("“Go!” she said. Then he "), Some("“Go!” she said."));
+        assert_eq!(finished_part("One. Two? Three… four"), Some("One. Two? Three…"));
+        assert_eq!(finished_part("“Wait—” He ran"), Some("“Wait—”"));
+        assert_eq!(finished_part("She left. He stayed."), None);
+        assert_eq!(finished_part("She left. “Stay.” "), None);
+        assert_eq!(finished_part("“I was about to—”"), None);
+        assert_eq!(finished_part("Chapter one"), None, "no finished sentence: the whole is checked");
+        assert_eq!(finished_part("A dash— then more"), None, "a dash inside a sentence ends none");
+        assert_eq!(finished_part("v1.2 is out and"), None, "a full stop with no space after ends no sentence");
     }
 
     #[test]

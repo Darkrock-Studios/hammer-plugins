@@ -33,27 +33,50 @@ fn send(options: &Options, language: &str, text: &str) -> hammer::Result<CheckRe
     }
 }
 
+fn cached(key: &str) -> Option<Vec<Issue>> {
+    hammer::cache_get(key).and_then(|it| serde_json::from_slice(&it).ok())
+}
+
+/// What to send of a paragraph the cache lacks. The editor asks again at each pause in typing, so while
+/// the writer types the last sentence of a lone paragraph, only the sentences before it are checked.
+/// The same text asked again, as when the scene is opened again with that sentence unfinished, is
+/// checked whole.
+fn to_send<'a>(options: &Options, language: &str, paragraph: &'a str, alone: bool) -> &'a str {
+    let Some(finished) = check::finished_part(paragraph).filter(|_| alone) else { return paragraph };
+    let asked = format!("asked:{}", cache_key(options, language, paragraph));
+    if hammer::cache_get(&asked).is_some() {
+        return paragraph;
+    }
+    hammer::cache_set(&asked, b"1");
+    finished
+}
+
 fn check(request: &Request) -> hammer::Result<Reply> {
     let options = Options::from_settings(&request.settings)?;
     let language = check::language(request.language.as_deref());
+    let alone = request.paragraphs.iter().filter(|it| !it.trim().is_empty()).count() == 1;
     let mut found: Vec<Option<Vec<Issue>>> = Vec::with_capacity(request.paragraphs.len());
+    // The text each paragraph is checked as, its own or the start of it.
+    let mut sent: Vec<&str> = request.paragraphs.iter().map(String::as_str).collect();
     let mut pending = Vec::new();
     for (index, paragraph) in request.paragraphs.iter().enumerate() {
-        let cached = match paragraph.trim().is_empty() {
+        let issues = match paragraph.trim().is_empty() {
             true => Some(Vec::new()),
-            false => hammer::cache_get(&cache_key(&options, language, paragraph)).and_then(|it| serde_json::from_slice(&it).ok()),
+            false => cached(&cache_key(&options, language, paragraph)).or_else(|| {
+                sent[index] = to_send(&options, language, paragraph, alone);
+                (sent[index].len() < paragraph.len()).then(|| cached(&cache_key(&options, language, sent[index]))).flatten()
+            }),
         };
-        if cached.is_none() {
-            pending.push((index, paragraph.as_str()));
+        if issues.is_none() {
+            pending.push((index, sent[index]));
         }
-        found.push(cached);
+        found.push(issues);
     }
     // Each batch's results are cached as they come, so a failure part way costs only the rest.
     for batch in check::batches(&pending, options.batch_limit()) {
         let response = send(&options, language, &batch.text)?;
-        for (part, issues) in batch.parts.iter().zip(check::issues(&batch, &request.paragraphs, &response)) {
-            let paragraph = &request.paragraphs[part.paragraph];
-            hammer::cache_set(&cache_key(&options, language, paragraph), &serde_json::to_vec(&issues)?);
+        for (part, issues) in batch.parts.iter().zip(check::issues(&batch, &sent, &response)) {
+            hammer::cache_set(&cache_key(&options, language, sent[part.paragraph]), &serde_json::to_vec(&issues)?);
             found[part.paragraph] = Some(issues);
         }
     }
