@@ -1,6 +1,6 @@
 id = "character-interview"
 name = "Character interview"
-version = "0.2.0"
+version = "1.0.0"
 api = 1
 description = "Interviews a character a page of questions at a time (a quick dozen, a full set, or Proust's questionnaire) and writes the answers into a new encyclopedia entry for them, or adds them to one they already have."
 

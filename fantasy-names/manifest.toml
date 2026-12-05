@@ -1,6 +1,6 @@
 id = "fantasy-names"
 name = "Fantasy names"
-version = "0.1.0"
+version = "1.0.0"
 api = 1
 description = "Makes up names in a fantasy style, elvish, dwarvish, imperial, orcish, and more, most sounding like the names of an old language, and adds the ones you pick to the encyclopedia as people."
 

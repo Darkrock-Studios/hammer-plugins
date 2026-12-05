@@ -9,4 +9,5 @@ crate-type = ["cdylib"]
 [dependencies]
 hammer = { workspace = true, features = ["getrandom"] }
 serde_json.workspace = true
-harper-core = { version = "3.2.0", default-features = false }
+# Harper 3.3.0 is not on crates.io, whose newest is 3.2.0.
+harper-core = { git = "https://github.com/Automattic/harper", tag = "v3.3.0", default-features = false }

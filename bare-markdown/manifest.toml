@@ -1,6 +1,6 @@
 id = "bare-markdown"
 name = "Bare Markdown"
-version = "0.1.0"
+version = "1.0.0"
 api = 1
 description = "Exports the story as one bare Markdown document, each chapter a heading and each scene as written, without Hammer's images."
 
