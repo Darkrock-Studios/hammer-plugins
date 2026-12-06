@@ -34,7 +34,8 @@ before it are checked, each time Hammer asks after a pause in typing; that sente
 you end it, or when the scene is opened again with it unfinished. A paragraph with no finished sentence yet is
 checked whole. Each batch is cached as it comes back, so a failure part
 way costs only the rest. When the limit is reached, the check fails with a message and resumes once
-requests are allowed again.
+requests are allowed again. A paragraph checked whole after its last sentence was left unfinished
+keeps what was found in its finished sentences if that check fails.
 
 ## Development
 

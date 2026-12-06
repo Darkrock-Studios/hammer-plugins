@@ -74,7 +74,17 @@ fn check(request: &Request) -> hammer::Result<Reply> {
     }
     // Each batch's results are cached as they come, so a failure part way costs only the rest.
     for batch in check::batches(&pending, options.batch_limit()) {
-        let response = send(&options, language, &batch.text)?;
+        let response = match send(&options, language, &batch.text) {
+            Ok(response) => response,
+            Err(error) => {
+                let earlier = |text: &str| cached(&cache_key(&options, language, text));
+                if !check::fill_from_finished_parts(&mut found, &request.paragraphs, earlier) {
+                    return Err(error);
+                }
+                hammer::log::warn(&format!("{error}; showing what was found before the last sentence"));
+                break;
+            }
+        };
         for (part, issues) in batch.parts.iter().zip(check::issues(&batch, &sent, &response)) {
             hammer::cache_set(&cache_key(&options, language, sent[part.paragraph]), &serde_json::to_vec(&issues)?);
             found[part.paragraph] = Some(issues);

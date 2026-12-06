@@ -212,6 +212,22 @@ pub fn finished_part(text: &str) -> Option<&str> {
         .last()
 }
 
+/// After a failed check, fills each paragraph still without issues from those `earlier` has for its
+/// finished sentences, as found while its last sentence was being typed. False when any is left
+/// without, so the failure stands.
+pub fn fill_from_finished_parts(
+    found: &mut [Option<Vec<Issue>>],
+    paragraphs: &[String],
+    earlier: impl Fn(&str) -> Option<Vec<Issue>>,
+) -> bool {
+    for (issues, paragraph) in found.iter_mut().zip(paragraphs) {
+        if issues.is_none() {
+            *issues = finished_part(paragraph).and_then(&earlier);
+        }
+    }
+    found.iter().all(Option::is_some)
+}
+
 /// Hammer's own spell check underlines these already.
 fn is_spelling(found: &Match) -> bool {
     found.rule.issue_type == "misspelling" && found.rule.category.id == "TYPOS"
@@ -423,6 +439,22 @@ mod tests {
         assert_eq!(finished_part("Chapter one"), None, "no finished sentence: the whole is checked");
         assert_eq!(finished_part("A dash— then more"), None, "a dash inside a sentence ends none");
         assert_eq!(finished_part("v1.2 is out and"), None, "a full stop with no space after ends no sentence");
+    }
+
+    #[test]
+    fn a_failed_check_falls_back_to_the_finished_sentences() {
+        let issue = || Issue { start: 0, end: 3, message: "M".into(), fixes: vec![], suggestion: false };
+        let earlier = |text: &str| (text == "She left.").then(|| vec![issue()]);
+        let paragraphs = vec!["She left. He sta".to_string()];
+        let mut found = vec![None];
+        assert!(fill_from_finished_parts(&mut found, &paragraphs, earlier));
+        assert_eq!(found, vec![Some(vec![issue()])]);
+
+        let paragraphs = vec!["She left. He sta".to_string(), "Nothing earlier. For thi".to_string(), "Done.".to_string()];
+        let mut found = vec![None, None, Some(vec![])];
+        assert!(!fill_from_finished_parts(&mut found, &paragraphs, earlier), "one paragraph has nothing to fall back on");
+        assert_eq!(found[0], Some(vec![issue()]));
+        assert_eq!(found[1], None);
     }
 
     #[test]
