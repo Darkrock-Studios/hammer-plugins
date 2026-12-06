@@ -29,9 +29,13 @@ paragraphs travel together, a blank line between them, in requests under the ser
 up to 18,000 bytes for the free service, 50,000 for Premium or your own server, and 30,000 for your
 Hammer server, whose limit counts the encoded request. Each paragraph's matches are cached by a hash
 of its text, the service, Picky, and the language, so a scene opened again is not sent again; Style
-suggestions only filters what is cached. Each batch is cached as it comes back, so a failure part
+suggestions only filters what is cached. While you type the last sentence of a paragraph, only the sentences
+before it are checked, each time Hammer asks after a pause in typing; that sentence is checked once
+you end it, or when the scene is opened again with it unfinished. A paragraph with no finished sentence yet is
+checked whole. Each batch is cached as it comes back, so a failure part
 way costs only the rest. When the limit is reached, the check fails with a message and resumes once
-requests are allowed again.
+requests are allowed again. A paragraph checked whole after its last sentence was left unfinished
+keeps what was found in its finished sentences if that check fails.
 
 ## Development
 
