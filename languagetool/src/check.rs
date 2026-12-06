@@ -185,13 +185,15 @@ pub fn batches(paragraphs: &[(usize, &str)], limit: usize) -> Vec<Batch> {
 }
 
 /// Closing quotes and brackets that can follow a sentence's end.
-const CLOSERS: &[char] = &['"', '\'', '”', '’', '»', '›', ')', ']'];
+const CLOSERS: &[char] = &['"', '\'', '”', '’', '»', '›', ')', ']', '」', '』', '）', '】'];
 
 /// Whether `text`, without trailing space, ends a sentence: a full stop, question or exclamation mark,
-/// or ellipsis, or a dash before a closing quote, as speech cut off ends.
+/// or ellipsis, or a dash before a closing quote, as speech cut off ends. French sets a space, often a
+/// no-break one, before a closing guillemet.
 fn ends_sentence(text: &str) -> bool {
-    let unclosed = text.trim_end_matches(CLOSERS);
-    unclosed.ends_with(['.', '!', '?', '…']) || (unclosed.len() < text.len() && unclosed.ends_with(['—', '–']))
+    let unclosed = text.trim_end_matches(|it: char| CLOSERS.contains(&it) || it.is_whitespace());
+    unclosed.ends_with(['.', '!', '?', '…', '。', '！', '？', '｡'])
+        || (unclosed.len() < text.len() && unclosed.ends_with(['—', '–']))
 }
 
 /// The start of `text` through the end of its last finished sentence, when a sentence not yet finished
@@ -413,6 +415,11 @@ mod tests {
         assert_eq!(finished_part("She left. He stayed."), None);
         assert_eq!(finished_part("She left. “Stay.” "), None);
         assert_eq!(finished_part("“I was about to—”"), None);
+        assert_eq!(finished_part("Il partit. « Elle est là.\u{a0}»"), None);
+        assert_eq!(finished_part("Il partit. « Elle est là.\u{a0}» Puis"), Some("Il partit. « Elle est là.\u{a0}»"));
+        assert_eq!(finished_part("最初です! 次の文です"), Some("最初です!"));
+        assert_eq!(finished_part("最初です! 次の文です。"), None);
+        assert_eq!(finished_part("「行こう！」 彼は"), Some("「行こう！」"));
         assert_eq!(finished_part("Chapter one"), None, "no finished sentence: the whole is checked");
         assert_eq!(finished_part("A dash— then more"), None, "a dash inside a sentence ends none");
         assert_eq!(finished_part("v1.2 is out and"), None, "a full stop with no space after ends no sentence");

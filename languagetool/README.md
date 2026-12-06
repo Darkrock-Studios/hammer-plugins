@@ -31,7 +31,8 @@ Hammer server, whose limit counts the encoded request. Each paragraph's matches 
 of its text, the service, Picky, and the language, so a scene opened again is not sent again; Style
 suggestions only filters what is cached. While you type the last sentence of a paragraph, only the sentences
 before it are checked, each time Hammer asks after a pause in typing; that sentence is checked once
-you end it, or when the scene is opened again with it unfinished. Each batch is cached as it comes back, so a failure part
+you end it, or when the scene is opened again with it unfinished. A paragraph with no finished sentence yet is
+checked whole. Each batch is cached as it comes back, so a failure part
 way costs only the rest. When the limit is reached, the check fails with a message and resumes once
 requests are allowed again.
 
