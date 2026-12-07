@@ -78,11 +78,12 @@ impl Options {
 
     /// The most UTF-8 bytes of text to send at once, under the service's limit per request: 20 KB
     /// free, 60,000 characters with Premium. A Hammer server caps the encoded form at 100,000 bytes by
-    /// default, and encoding can triple non-ASCII text.
+    /// default, and encoding can triple non-ASCII text. Its LanguageTool can take half a second a KB,
+    /// and the app gives up on a request after about 10 seconds, so its batches are small.
     pub fn batch_limit(&self) -> usize {
         match self.service {
             Service::Free => 18_000,
-            Service::Hammer => 30_000,
+            Service::Hammer => 3_000,
             _ => 50_000,
         }
     }
