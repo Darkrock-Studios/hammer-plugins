@@ -1,11 +1,11 @@
-# Copy encyclopedia
+# Encyclopedia Import
 
 Copies encyclopedia entries from another project into this one, such as from a first book into its
 sequel, each with its text, tags, aliases, and images.
 
 ## Using it
 
-Import encyclopedia, on Project Home, asks which project to copy from, and
+Encyclopedia Import, on Project Home, asks which project to copy from, and
 optionally one type of entry and a tag. Next lists what it will copy, and the entries it will skip:
 those with the same name (in any case) and type as one here, all but the first of those repeated in the
 old book, and those of a type it does not know. Copy copies them, with progress, then reports how many

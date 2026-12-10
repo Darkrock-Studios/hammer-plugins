@@ -1,4 +1,4 @@
-// Import encyclopedia: copies entries from another project into the one it runs in, each with its text, tags,
+// Encyclopedia Import: copies entries from another project into the one it runs in, each with its text, tags,
 // aliases, and images, in order with the primary first. Entries whose type and name are already here are
 // skipped, so running it again after a stop, or after adding to the old book, copies only what is missing.
 import hammer.ActionReply
@@ -46,7 +46,7 @@ data class Run(
 
 internal const val ALL = "all"
 
-private const val TITLE = "Import encyclopedia"
+private const val TITLE = "Encyclopedia Import"
 
 /** The most names a page lists before saying how many more there are. */
 internal const val MAX_LISTED = 40
@@ -71,7 +71,7 @@ private val TYPES = listOf(
 	EntryKind.Idea to "Ideas",
 )
 
-fun copyEncyclopedia(request: ActionRequest): ActionReply = try {
+fun importEncyclopedia(request: ActionRequest): ActionReply = try {
 	when (request.button) {
 		"preview" -> preview(request, request.input())
 		"copy" -> request.state<Selection>()?.let { start(request, it) }

@@ -1,5 +1,5 @@
-id = "encyclopedia-copy"
-name = "Copy encyclopedia"
+id = "encyclopedia-import"
+name = "Encyclopedia Import"
 version = "0.1.0"
 api = 1
 description = "Copies encyclopedia entries, with their images, tags, and aliases, from another project into this one, such as a book's sequel."
@@ -17,7 +17,7 @@ operations = [
 
 [[actions]]
 name = "copy"
-label = "Import encyclopedia"
+label = "Encyclopedia Import"
 places = ["project"]
 # A large encyclopedia is copied over several calls; closing the dialog keeps the run.
 keep = true

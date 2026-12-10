@@ -16,7 +16,7 @@ import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
-class EncyclopediaCopyTest {
+class EncyclopediaImportTest {
 	private class Image(val id: Int, val name: String, val extension: String, val bytes: ByteArray)
 
 	private class Entry(
@@ -145,7 +145,7 @@ class EncyclopediaCopyTest {
 		batchBytes = BATCH_BYTES
 	}
 
-	private fun driver(project: String = "Book Two") = ActionDriver("copy", ::copyEncyclopedia, project)
+	private fun driver(project: String = "Book Two") = ActionDriver("copy", ::importEncyclopedia, project)
 
 	private val ActionDriver.markdown get() = page!!.markdown!!
 
