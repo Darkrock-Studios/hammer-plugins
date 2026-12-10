@@ -1,6 +1,6 @@
 id = "encyclopedia-import"
 name = "Encyclopedia Import"
-version = "0.1.0"
+version = "1.0.0"
 api = 1
 description = "Copies encyclopedia entries, with their images, tags, and aliases, from another project into this one, such as a book's sequel."
 
