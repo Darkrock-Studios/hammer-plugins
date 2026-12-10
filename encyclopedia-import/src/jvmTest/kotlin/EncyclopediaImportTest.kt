@@ -355,4 +355,19 @@ class EncyclopediaImportTest {
 		assertEquals(1, imageReads.count { it == 9 })
 		assertEquals(1, imageReads.count { it == 3 })
 	}
+
+	@Test
+	fun `a missing image goes whole, with brackets in its alt text or parentheses in its title`() {
+		val first = project("Book One")
+		first.entries.clear()
+		first.entries += Entry(
+			10,
+			"Atlas",
+			"thing",
+			"a ![see [b](c)](hammer://image/9) b ![map](hammer://image/9 \"A (old) map\") c ![x \\] y](hammer://image/9 'q') d ![kept](hammer://image/3 \"A (new) map\") e",
+		)
+		driver().open().press("preview").press("copy")
+		val map = project("Book Two").images.values.single()
+		assertEquals("a  b  c  d ![kept](hammer://image/${map.id} \"A (new) map\") e", project("Book Two").entries.last().text)
+	}
 }

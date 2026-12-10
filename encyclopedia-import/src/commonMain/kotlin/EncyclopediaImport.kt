@@ -227,7 +227,7 @@ private fun rewriteImages(text: String, copy: (Int) -> Int?): String {
 				out.appendRange(text, kept, start).append(copied)
 				kept = end
 			} else {
-				val shown = shownImage(text, at, kept)
+				val shown = shownImage(text, at, end, kept)
 				out.appendRange(text, kept, shown?.first ?: at)
 				kept = shown?.let { it.last + 1 } ?: destinationEnd(text, end)
 			}
@@ -237,14 +237,44 @@ private fun rewriteImages(text: String, copy: (Int) -> Int?): String {
 	return out.appendRange(text, kept, text.length).toString()
 }
 
-/** The `![alt](…)` whose destination starts with the reference at [at], if it starts at or after [from]. */
-private fun shownImage(text: String, at: Int, from: Int): IntRange? {
-	val open = text.lastIndexOf("![", at)
-	if (open < from) return null
-	val close = text.indexOf("](", open)
-	if (close < 0 || close > at || text.substring(close + 2, at).any { it != '<' && !it.isWhitespace() }) return null
-	val end = text.indexOf(')', at)
-	return if (end < 0) null else open..end
+/**
+ * The `![alt](…)` whose destination is the reference at [at], its id ending at [idEnd], if it starts at or
+ * after [from]: brackets in the alt text balanced, and a title, in quotes or parentheses, skipped whole.
+ */
+private fun shownImage(text: String, at: Int, idEnd: Int, from: Int): IntRange? {
+	var i = at - 1
+	if (i >= 0 && text[i] == '<') i--
+	while (i >= 0 && text[i].isWhitespace()) i--
+	if (i < 1 || text[i] != '(' || text[i - 1] != ']') return null
+	var depth = 0
+	var open = i - 1
+	while (open >= from) {
+		if (!isEscaped(text, open)) {
+			if (text[open] == ']') depth++
+			if (text[open] == '[' && --depth == 0) break
+		}
+		open--
+	}
+	if (open < from + 1 || text[open - 1] != '!') return null
+	var end = destinationEnd(text, idEnd)
+	if (end < text.length && text[end] == '>') end++
+	while (end < text.length && text[end].isWhitespace()) end++
+	if (end < text.length && text[end] in "\"'(") {
+		val close = if (text[end] == '(') ')' else text[end]
+		end++
+		while (end < text.length && (text[end] != close || isEscaped(text, end))) end++
+		if (end == text.length) return null
+		end++
+		while (end < text.length && text[end].isWhitespace()) end++
+	}
+	return if (end < text.length && text[end] == ')') open - 1..end else null
+}
+
+/** Whether the character at [at] follows an odd number of backslashes. */
+private fun isEscaped(text: String, at: Int): Boolean {
+	var slashes = 0
+	while (at - slashes - 1 >= 0 && text[at - slashes - 1] == '\\') slashes++
+	return slashes % 2 == 1
 }
 
 /** Where a reference's destination ends after its id at [from]: past a `?query`, such as Hammer's size. */
