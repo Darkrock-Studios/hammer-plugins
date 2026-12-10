@@ -1,0 +1,21 @@
+id = "encyclopedia-copy"
+name = "Copy encyclopedia"
+version = "0.1.0"
+api = 1
+description = "Copies encyclopedia entries, with their images, tags, and aliases, from another project into this one, such as a book's sequel."
+
+[permissions]
+operations = [
+	"project.list",
+	"entry.list",
+	"entry.read",
+	"image.get",
+	"entry.create",
+	"entry.images.add",
+	"image.add",
+]
+
+[[actions]]
+name = "copy"
+label = "Import encyclopedia"
+places = ["project"]
