@@ -3,6 +3,7 @@ import hammer.FakeHammerHost
 import hammer.OperationException
 import hammer.host
 import java.util.Base64
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -39,6 +40,7 @@ class EncyclopediaCopyTest {
 	private val projects = mutableMapOf<String, Project>()
 	private val calls = mutableListOf<String>()
 	private val refuse = mutableSetOf<String>()
+	private val refuseExtensions = mutableSetOf<String>()
 
 	private fun project(name: String) = projects.getOrPut(name) { Project(name) }
 
@@ -63,7 +65,6 @@ class EncyclopediaCopyTest {
 				"entry.create" to ::entryCreate,
 				"image.get" to ::imageGet,
 				"image.add" to ::imageAdd,
-				"entry.images.import" to ::imagesImport,
 				"entry.images.add" to ::imagesAdd,
 			),
 		)
@@ -129,6 +130,7 @@ class EncyclopediaCopyTest {
 	}
 
 	private fun imageAdd(input: JsonObject): JsonElement {
+		if (input.str("extension") in refuseExtensions) throw OperationException("InvalidInput", "Not a ${input.str("extension")}")
 		val image = newImage(projectOf(input), input.str("name"), input)
 		calls += "image.add ${image.name}"
 		return obj { put("id", image.id); put("name", image.name); put("extension", image.extension) }
@@ -138,21 +140,18 @@ class EncyclopediaCopyTest {
 		put("images", JsonArray(entry.images.map { id -> project.images.getValue(id).let { i -> obj { put("id", i.id); put("name", i.name); put("extension", i.extension) } } }))
 	}
 
-	private fun imagesImport(input: JsonObject): JsonElement {
-		val project = projectOf(input)
-		val entry = entryOf(input)
-		val image = newImage(project, entry.name, input)
-		entry.images += image.id
-		calls += "entry.images.import ${entry.name}"
-		return entryImages(project, entry)
-	}
-
 	private fun imagesAdd(input: JsonObject): JsonElement {
 		val project = projectOf(input)
 		val entry = entryOf(input)
 		entry.images += input.num("imageId")
 		calls += "entry.images.add ${entry.name}"
 		return entryImages(project, entry)
+	}
+
+	@AfterTest
+	fun resetBatches() {
+		batchEntries = 100
+		batchBytes = 24 shl 20
 	}
 
 	private fun driver(project: String = "Book Two") = ActionDriver("copy", ::copyEncyclopedia, project)
@@ -180,7 +179,7 @@ class EncyclopediaCopyTest {
 	fun `the preview lists what it will copy and what is here already`() {
 		val driver = driver().open().press("preview")
 		assertTrue("3 entries to copy from **Book One**:\n\nAlice, Wonderland, Cheshire Cat" in driver.markdown, driver.markdown)
-		assertTrue("1 entry is here already, by name, and will be skipped:\n\nWhite Rabbit" in driver.markdown, driver.markdown)
+		assertTrue("1 entry has the same name and type as one here, and will be skipped:\n\nWhite Rabbit" in driver.markdown, driver.markdown)
 		assertTrue("1 entry is of a type" in driver.markdown, driver.markdown)
 		assertEquals(listOf("back", "copy"), driver.page!!.buttons.map { it.id })
 		assertEquals("Copy 3 entries", driver.page!!.buttons.last().label)
@@ -267,5 +266,71 @@ class EncyclopediaCopyTest {
 		driver().open().press("preview").press("copy")
 		val progress = (host as FakeHammerHost).progress
 		assertEquals(listOf("Copying Alice", "Copying Wonderland", "Copying Cheshire Cat"), progress.mapNotNull { it["message"]?.jsonPrimitive?.content })
+	}
+
+	@Test
+	fun `an entry here of another type does not block one of the same name`() {
+		project("Book Two").entries += Entry(60, "Wonderland", "thing")
+		val driver = driver().open().press("preview")
+		assertTrue(driver.markdown.startsWith("3 entries to copy"), driver.markdown)
+	}
+
+	@Test
+	fun `a name repeated in the source is copied once`() {
+		project("Book One").entries += Entry(6, "ALICE", "person", "A stray copy.")
+		val driver = driver().open().press("preview")
+		assertTrue("1 entry has the same name and type as another in **Book One**, and only the first is copied:\n\nALICE" in driver.markdown, driver.markdown)
+		driver.press("copy")
+		assertEquals(1, project("Book Two").entries.count { it.name.equals("alice", ignoreCase = true) })
+	}
+
+	@Test
+	fun `links and titled images are rewritten, and a missing one leaves nothing behind`() {
+		val first = project("Book One")
+		first.entries.clear()
+		first.entries += Entry(10, "Atlas", "thing", "[see](hammer://image/3) ![m](hammer://image/3 \"Map\") [gone](hammer://image/9) ![](<hammer://image/9> \"x\")")
+		driver().open().press("preview").press("copy")
+		val map = project("Book Two").images.values.single()
+		assertEquals("[see](hammer://image/${map.id}) ![m](hammer://image/${map.id} \"Map\") [gone]() ", project("Book Two").entries.last().text)
+	}
+
+	@Test
+	fun `an image that cannot be added still leaves the entry and its other images`() {
+		refuseExtensions += "jpg"
+		val driver = driver().open().press("preview").press("copy")
+		val book = project("Book Two")
+		val alice = book.entries.first { it.name == "Alice" }
+		assertEquals(listOf("alice"), alice.images.map { book.images.getValue(it).name })
+		assertEquals("Curious. ", alice.text)
+		assertTrue(driver.markdown.startsWith("Copied 3 entries"), driver.markdown)
+		assertTrue("- **Alice**: 1 image could not be copied (Not a jpg)" in driver.markdown, driver.markdown)
+	}
+
+	@Test
+	fun `a large copy goes a batch at a time, and an image shared across batches is copied once`() {
+		batchEntries = 2
+		val driver = driver().open().press("preview").press("copy")
+		assertTrue(driver.markdown.startsWith("Copied 2 of 3 entries from **Book One** so far."), driver.markdown)
+		assertEquals(listOf("stop", "continue"), driver.page!!.buttons.map { it.id })
+		driver.press("continue")
+		assertTrue(driver.markdown.startsWith("Copied 3 entries from **Book One**, with 3 images."), driver.markdown)
+		val book = project("Book Two")
+		val map = book.images.values.single { it.name == "map" }
+		assertEquals(listOf(map.id), book.entries.first { it.name == "Cheshire Cat" }.images)
+	}
+
+	@Test
+	fun `a batch also ends once enough image bytes are read`() {
+		batchBytes = 2
+		val driver = driver().open().press("preview").press("copy")
+		assertTrue(driver.markdown.startsWith("Copied 1 of 3 entries"), driver.markdown)
+	}
+
+	@Test
+	fun `Stop ends with a report of what is left`() {
+		batchEntries = 1
+		val driver = driver().open().press("preview").press("copy").press("stop")
+		assertTrue(driver.markdown.startsWith("Copied 1 entry from **Book One**, with 2 images. Stopped with 2 entries left to copy."), driver.markdown)
+		assertEquals(2, project("Book Two").entries.size)
 	}
 }

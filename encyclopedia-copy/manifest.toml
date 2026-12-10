@@ -19,3 +19,5 @@ operations = [
 name = "copy"
 label = "Import encyclopedia"
 places = ["project"]
+# A large encyclopedia is copied over several calls; closing the dialog keeps the run.
+keep = true

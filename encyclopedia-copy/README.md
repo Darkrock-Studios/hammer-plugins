@@ -7,12 +7,13 @@ sequel, each with its text, tags, aliases, and images.
 
 Import encyclopedia, on Project Home, asks which project to copy from, and
 optionally one type of entry and a tag. Next lists what it will copy, and the entries it will skip:
-those whose name is here already (in any case), and those of a type it does not know. Copy copies
-them, with progress and a Stop button, then reports how many entries and images it copied and
-anything that did not copy in full.
+those with the same name (in any case) and type as one here, all but the first of those repeated in the
+old book, and those of a type it does not know. Copy copies them, with progress, then reports how many
+entries and images it copied and anything that did not copy in full. A large encyclopedia is copied a
+part at a time, with Continue for the next part and Stop to end there; closing the dialog keeps the run.
 
-Since entries already here by name are skipped, running it again after a stop, or after adding to the
-old book, copies only what is missing. Scene references and timeline places belong to the old book
+Since entries already here are skipped, running it again after a stop, or after adding to the old
+book, copies only what is missing. Scene references and timeline places belong to the old book
 and are not copied.
 
 ## Development
@@ -26,8 +27,14 @@ Written in Kotlin. It asks for `project.list`, `entry.list`, `entry.read`, `imag
 - **Pages:** the picks travel in the preview's `state`. Copy lists both projects again rather than
   trusting the preview, so an entry added or copied in between is not copied twice. Back shows the
   picks as they were.
+- **Batches:** every image passes through the module as base64 both ways, and a call has a fixed fuel
+  budget, so one call copies at most 100 entries, and starts no more once it has read 24 MiB of
+  images. The run's `state` carries the entries left and the images copied so far, so an image shared
+  across batches is copied once. The manifest sets `keep`.
 - **Images:** each image is read with `image.get` and added under its own name with `image.add`,
   once however many entries show it or name it in their text; `entry.images.add` then gives each
   entry its images in their order, primary first. Images in an entry's text are written with their
-  new ids. An image since deleted is left out, from the text too, and reported.
+  new ids, whether shown, with a title, or linked. An image that cannot be copied, deleted or refused,
+  is left out, from the text too (a shown one whole, a link's destination only), and reported with
+  the reason; the entry is still copied with the rest.
 - **Errors:** an entry that fails to copy is reported and the rest carry on.
