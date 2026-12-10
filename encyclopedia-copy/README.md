@@ -27,14 +27,15 @@ Written in Kotlin. It asks for `project.list`, `entry.list`, `entry.read`, `imag
 - **Pages:** the picks travel in the preview's `state`. Copy lists both projects again rather than
   trusting the preview, so an entry added or copied in between is not copied twice. Back shows the
   picks as they were.
-- **Batches:** every image passes through the module as base64 both ways, and a call has a fixed fuel
-  budget, so one call copies at most 100 entries, and starts no more once it has read 24 MiB of
-  images. The run's `state` carries the entries left and the images copied so far, so an image shared
-  across batches is copied once. The manifest sets `keep`.
-- **Images:** each image is read with `image.get` and added under its own name with `image.add`,
+- **Batches:** a call has a fixed fuel budget, and what the module allocates is freed only when the
+  call returns, so one call copies at most 100 entries, and starts no more once it has read 24 MiB of
+  images. The run's `state` carries the entries left and the images copied, or that could not be, so
+  each image is fetched once in the run. The manifest sets `keep`.
+- **Images:** each image is read with `image.get` and added under its own name with `image.add`, its
+  base64 passed on as Hammer sent it (`callJsonText`) rather than decoded and encoded again,
   once however many entries show it or name it in their text; `entry.images.add` then gives each
   entry its images in their order, primary first. Images in an entry's text are written with their
-  new ids, whether shown, with a title, or linked. An image that cannot be copied, deleted or refused,
-  is left out, from the text too (a shown one whole, a link's destination only), and reported with
-  the reason; the entry is still copied with the rest.
+  new ids, found as the kit's `findImageIds` finds them, whether shown, sized, or linked. An image
+  that cannot be copied, deleted or refused, is left out, from the text too (a shown one whole, a
+  link's destination only), and reported with the reason; the entry is still copied with the rest.
 - **Errors:** an entry that fails to copy is reported and the rest carry on.

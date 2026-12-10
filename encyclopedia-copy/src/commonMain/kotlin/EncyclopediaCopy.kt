@@ -6,7 +6,10 @@ import hammer.ActionReply.Button
 import hammer.ActionReply.Field
 import hammer.ActionReply.Page
 import hammer.ActionRequest
+import hammer.IMAGE_REFERENCE_PREFIX
 import hammer.OperationException
+import hammer.callJson
+import hammer.callJsonText
 import hammer.input
 import hammer.ops.EntryKind
 import hammer.ops.EntrySummary
@@ -15,6 +18,12 @@ import hammer.progress
 import hammer.state
 import hammer.stateOf
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 
 /** What to copy: the project to copy from, one entry type or [ALL], and a tag, or blank for any. */
 @Serializable
@@ -22,7 +31,7 @@ data class Selection(val from: String = "", val type: String = ALL, val tag: Str
 
 /**
  * A copy under way, carried from one call to the next: the entries left, in order, what is done, and the
- * images copied so far, by their id there, so an image shared by entries in different batches is copied once.
+ * images copied so far, or that could not be, by their id there, so each is fetched once in the whole run.
  */
 @Serializable
 data class Run(
@@ -30,12 +39,14 @@ data class Run(
 	val total: Int,
 	val left: List<Int>,
 	val copied: Int = 0,
-	val imagesCopied: Int = 0,
 	val images: Map<Int, Int> = emptyMap(),
+	val failed: Map<Int, String> = emptyMap(),
 	val problems: List<String> = emptyList(),
 )
 
 internal const val ALL = "all"
+
+private const val TITLE = "Import encyclopedia"
 
 /** The most names a page lists before saying how many more there are. */
 internal const val MAX_LISTED = 40
@@ -44,11 +55,13 @@ internal const val MAX_LISTED = 40
 internal const val MAX_PROBLEMS = 100
 
 /**
- * How much one call copies before asking to continue. Every image passes through the module as base64 both
- * ways, and a call has a fixed fuel budget, so a large encyclopedia is copied in batches.
+ * How much one call copies before asking to continue. A call has a fixed fuel budget, and memory the
+ * module allocates is freed only when the call returns, so a large encyclopedia is copied in batches.
  */
-internal var batchEntries = 100
-internal var batchBytes = 24 shl 20
+internal const val BATCH_ENTRIES = 100
+internal const val BATCH_BYTES = 24 shl 20
+internal var batchEntries = BATCH_ENTRIES
+internal var batchBytes = BATCH_BYTES
 
 private val TYPES = listOf(
 	EntryKind.Person to "People",
@@ -58,22 +71,15 @@ private val TYPES = listOf(
 	EntryKind.Idea to "Ideas",
 )
 
-/**
- * A reference to an image in entry text: one shown, `![alt](hammer://image/5)`, its destination perhaps in
- * angle brackets or with a title, whose id is group 2; or any other, such as a link, whose id is group 3.
- */
-private val IMAGE_IN_TEXT = Regex("""(!\[[^\]]*]\(\s*<?hammer://image/(\d+)>?(?:\s+"[^"]*")?\s*\))|hammer://image/(\d+)""")
-
 fun copyEncyclopedia(request: ActionRequest): ActionReply = try {
 	when (request.button) {
-		null -> pickPage(request, Selection())
-		"preview" -> preview(request, request.input<Selection>())
-		"copy" -> request.state<Selection>()?.let { start(request, it) } ?: pickPage(request, Selection())
-		"continue" -> request.state<Run>()?.let { copyBatch(request, it) } ?: pickPage(request, Selection())
-		"stop" -> request.state<Run>()?.let { report(it) } ?: pickPage(request, Selection())
-		// Back, or a button no page of this version has.
-		else -> pickPage(request, request.state<Selection>() ?: Selection())
-	}
+		"preview" -> preview(request, request.input())
+		"copy" -> request.state<Selection>()?.let { start(request, it) }
+		"continue" -> request.state<Run>()?.let { copyBatch(request, it) }
+		"stop" -> request.state<Run>()?.let(::report)
+		// Opening, Back, or a button no page of this version has.
+		else -> null
+	} ?: pickPage(request, request.state<Selection>() ?: Selection())
 } catch (e: OperationException) {
 	ActionReply(errors = mapOf("" to (e.message ?: "Hammer could not read the projects")))
 }
@@ -86,7 +92,7 @@ private fun pickPage(request: ActionRequest, selection: Selection): ActionReply 
 	if (projects.isEmpty()) return ActionReply.message("There is no other project to copy from")
 	return ActionReply(
 		Page(
-			title = "Import encyclopedia",
+			title = TITLE,
 			markdown = "Copy encyclopedia entries from another project into **${markdownText(request.project)}**. " +
 				"Entries with the same name and type as one here are skipped.",
 			fields = listOf(
@@ -114,7 +120,8 @@ private fun plan(request: ActionRequest, selection: Selection): Plan {
 	val type = TYPES.firstOrNull { it.first.value == selection.type }?.first
 	val tag = selection.tag.orEmpty().trim().removePrefix("#").ifBlank { null }
 	val source = Hammer.entry.list(selection.from, type, tag).entries
-	val here = Hammer.entry.list(request.project).entries.mapTo(mutableSetOf(), ::key)
+	// Not by tag: an entry here blocks one of its type and name whatever its tags.
+	val here = Hammer.entry.list(request.project, type).entries.mapTo(mutableSetOf(), ::key)
 	val (known, unknown) = source.partition { it.type != EntryKind.Unknown }
 	val (existing, fresh) = known.partition { key(it) in here }
 	val seen = mutableSetOf<String>()
@@ -127,8 +134,11 @@ private fun key(entry: EntrySummary) = "${entry.type.value}:${entry.name.trim().
 private fun preview(request: ActionRequest, selection: Selection): ActionReply {
 	if (selection.from == request.project) return ActionReply(errors = mapOf("from" to "Pick another project."))
 	val plan = plan(request, selection)
+	val from = "**${markdownText(selection.from)}**"
 	val markdown = buildString {
-		val from = "**${markdownText(selection.from)}**"
+		fun skipped(entries: List<EntrySummary>, why: String) {
+			if (entries.isNotEmpty()) append("\n\n${count(entries.size, "entry has", "entries have")} the same name and type as $why:\n\n${nameList(entries)}")
+		}
 		if (plan.copy.isEmpty()) {
 			append("There is nothing in $from to copy")
 			append(if (plan.existing.isEmpty() && plan.unknown.isEmpty()) " that matches." else ".")
@@ -136,14 +146,8 @@ private fun preview(request: ActionRequest, selection: Selection): ActionReply {
 			append("${count(plan.copy.size, "entry", "entries")} to copy from $from:\n\n")
 			append(nameList(plan.copy))
 		}
-		if (plan.existing.isNotEmpty()) {
-			append("\n\n${count(plan.existing.size, "entry has", "entries have")} the same name and type as one here, and will be skipped:\n\n")
-			append(nameList(plan.existing))
-		}
-		if (plan.repeated.isNotEmpty()) {
-			append("\n\n${count(plan.repeated.size, "entry has", "entries have")} the same name and type as another in $from, and only the first is copied:\n\n")
-			append(nameList(plan.repeated))
-		}
+		skipped(plan.existing, "one here, and will be skipped")
+		skipped(plan.repeated, "another in $from, and only the first is copied")
 		if (plan.unknown.isNotEmpty()) {
 			append("\n\n${count(plan.unknown.size, "entry is", "entries are")} of a type this plugin does not know, and will be skipped.")
 		}
@@ -153,7 +157,7 @@ private fun preview(request: ActionRequest, selection: Selection): ActionReply {
 	}
 	val back = Button("back", "Back", validate = false)
 	val buttons = if (plan.copy.isEmpty()) listOf(back) else listOf(back, Button("copy", "Copy ${count(plan.copy.size, "entry", "entries")}", primary = true))
-	return ActionReply(Page(title = "Import encyclopedia", markdown = markdown, buttons = buttons, state = stateOf(selection)))
+	return ActionReply(Page(title = TITLE, markdown = markdown, buttons = buttons, state = stateOf(selection)))
 }
 
 /** Starts copying what [selection] picks, listing it again so anything added or copied since the preview counts. */
@@ -165,7 +169,7 @@ private fun start(request: ActionRequest, selection: Selection): ActionReply {
 /** Copies the next batch of [run]'s entries, then shows the report, or how far it got with a Continue button. */
 private fun copyBatch(request: ActionRequest, run: Run): ActionReply {
 	val from = run.selection.from
-	val images = ImageCopier(from, request.project, run.images)
+	val images = ImageCopier(from, request.project, run.images, run.failed)
 	var copied = run.copied
 	val problems = run.problems.toMutableList()
 	var done = 0
@@ -178,14 +182,14 @@ private fun copyBatch(request: ActionRequest, run: Run): ActionReply {
 			val entry = Hammer.entry.read(from, id)
 			name = entry.name
 			progress(finished.toDouble() / run.total, "Copying ${entry.name}")
-			images.failures.clear()
-			val text = rewriteImages(entry.text, images)
+			val failures = linkedMapOf<Int, String>()
+			val text = rewriteImages(entry.text) { images.copy(it, failures) }
 			val created = Hammer.entry.create(request.project, entry.name, entry.type, text, entry.tags, entry.aliases)
 			copied++
-			for (image in entry.images.orEmpty()) images.attach(image, created.id)
-			if (images.failures.isNotEmpty()) {
-				val reasons = images.failures.values.distinct().joinToString("; ") { markdownText(it) }
-				problems += "**${markdownText(entry.name)}**: ${count(images.failures.size, "image", "images")} could not be copied ($reasons)"
+			for (image in entry.images.orEmpty()) images.attach(image, created.id, failures)
+			if (failures.isNotEmpty()) {
+				val reasons = failures.values.distinct().joinToString("; ") { markdownText(it) }
+				problems += "**${markdownText(name)}**: ${count(failures.size, "image", "images")} could not be copied ($reasons)"
 			}
 		} catch (e: OperationException) {
 			problems += "**${markdownText(name)}**: ${markdownText(e.message ?: "could not be copied")}"
@@ -194,23 +198,66 @@ private fun copyBatch(request: ActionRequest, run: Run): ActionReply {
 	val next = run.copy(
 		left = run.left.drop(done),
 		copied = copied,
-		imagesCopied = run.imagesCopied + images.copied,
 		images = images.copies,
+		failed = images.failed,
 		problems = problems.takeLast(MAX_PROBLEMS),
 	)
 	return if (next.left.isEmpty()) report(next) else continuePage(next)
 }
 
 /**
- * [text] with each image it refers to copied and named by its id here. An image that cannot be copied is
- * dropped: shown images whole, and the destination of any other reference, so nothing points at an
- * unrelated image here.
+ * [text] with each image reference, as the kit's `findImageIds` reads one, naming [copy]'s id for it.
+ * When [copy] gives null, a shown image (`![alt](…)`) is dropped whole, and any other reference loses its
+ * destination, so nothing points at an unrelated image here.
  */
-private fun rewriteImages(text: String, images: ImageCopier): String = IMAGE_IN_TEXT.replace(text) { match ->
-	val id = match.groups[2] ?: match.groups[3]!!
-	val start = id.range.first - match.range.first
-	images.copy(id.value.toInt())?.let { match.value.replaceRange(start, start + id.value.length, it.toString()) } ?: ""
+private fun rewriteImages(text: String, copy: (Int) -> Int?): String {
+	var at = text.indexOf(IMAGE_REFERENCE_PREFIX)
+	if (at < 0) return text
+	val out = StringBuilder()
+	var kept = 0
+	while (at >= 0) {
+		val start = at + IMAGE_REFERENCE_PREFIX.length
+		var end = start
+		while (end < text.length && text[end] in '0'..'9') end++
+		val bounded = (at == 0 || !isReferenceLead(text[at - 1])) && (end == text.length || !isWordChar(text[end]))
+		val id = if (end > start && bounded) text.substring(start, end).toIntOrNull() else null
+		if (id != null) {
+			val copied = copy(id)
+			if (copied != null) {
+				out.appendRange(text, kept, start).append(copied)
+				kept = end
+			} else {
+				val shown = shownImage(text, at, kept)
+				out.appendRange(text, kept, shown?.first ?: at)
+				kept = shown?.let { it.last + 1 } ?: destinationEnd(text, end)
+			}
+		}
+		at = text.indexOf(IMAGE_REFERENCE_PREFIX, maxOf(end, kept))
+	}
+	return out.appendRange(text, kept, text.length).toString()
 }
+
+/** The `![alt](…)` whose destination starts with the reference at [at], if it starts at or after [from]. */
+private fun shownImage(text: String, at: Int, from: Int): IntRange? {
+	val open = text.lastIndexOf("![", at)
+	if (open < from) return null
+	val close = text.indexOf("](", open)
+	if (close < 0 || close > at || text.substring(close + 2, at).any { it != '<' && !it.isWhitespace() }) return null
+	val end = text.indexOf(')', at)
+	return if (end < 0) null else open..end
+}
+
+/** Where a reference's destination ends after its id at [from]: past a `?query`, such as Hammer's size. */
+private fun destinationEnd(text: String, from: Int): Int {
+	if (from == text.length || text[from] != '?') return from
+	var end = from
+	while (end < text.length && !text[end].isWhitespace() && text[end] !in ")>\"") end++
+	return end
+}
+
+private fun isReferenceLead(c: Char) = isWordChar(c) || c == '+' || c == '.' || c == '-'
+
+private fun isWordChar(c: Char) = c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '_'
 
 private fun continuePage(run: Run): ActionReply {
 	val markdown = "Copied ${run.copied} of ${run.total} entries from **${markdownText(run.selection.from)}** so far. " +
@@ -218,7 +265,7 @@ private fun continuePage(run: Run): ActionReply {
 		"*Stop ends here. Running it again later copies only what is missing, though images shared with entries copied now are copied again.*"
 	return ActionReply(
 		Page(
-			title = "Import encyclopedia",
+			title = TITLE,
 			markdown = markdown,
 			buttons = listOf(Button("stop", "Stop", validate = false), Button("continue", "Continue", primary = true)),
 			state = stateOf(run),
@@ -230,59 +277,92 @@ private fun report(run: Run): ActionReply {
 	progress(1.0)
 	val markdown = buildString {
 		append("Copied ${count(run.copied, "entry", "entries")} from **${markdownText(run.selection.from)}**")
-		append(if (run.imagesCopied > 0) ", with ${count(run.imagesCopied, "image", "images")}." else ".")
+		append(if (run.images.isNotEmpty()) ", with ${count(run.images.size, "image", "images")}." else ".")
 		if (run.left.isNotEmpty()) append(" Stopped with ${count(run.left.size, "entry", "entries")} left to copy.")
 		if (run.problems.isNotEmpty()) {
 			append("\n\nSome did not copy in full:\n\n")
 			append(run.problems.joinToString("\n") { "- $it" })
 		}
 	}
-	return ActionReply.document(markdown, title = "Import encyclopedia")
+	return ActionReply.document(markdown, title = TITLE)
 }
 
 /**
  * Copies images from [from] into [to], each once: an image two entries show, or one an entry shows and
- * names in its text, is one image here too. [copies] maps ids there to ids here, from earlier batches.
+ * names in its text, is one image here too. [copies] maps ids there to ids here, and [failed] ids there to
+ * why they could not be copied, both from earlier batches.
  */
-private class ImageCopier(private val from: String, private val to: String, copies: Map<Int, Int>) {
+private class ImageCopier(private val from: String, private val to: String, copies: Map<Int, Int>, failed: Map<Int, String>) {
 	val copies = copies.toMutableMap()
-	var copied = 0
-		private set
+	val failed = failed.toMutableMap()
 
 	/** Bytes of images read in this call. */
 	var bytes = 0L
 		private set
 
-	/** Why each image of the current entry could not be copied, by its id there. */
-	val failures = linkedMapOf<Int, String>()
-
-	private val unreadable = mutableMapOf<Int, String>()
-
-	/** The id here of the image [id] there, copying it if it is not here yet; null when it cannot be copied. */
-	fun copy(id: Int): Int? {
+	/** The id here of the image [id] there, copying it if it is not here yet; null, noted in [failures], when it cannot be. */
+	fun copy(id: Int, failures: MutableMap<Int, String>): Int? {
 		copies[id]?.let { return it }
-		unreadable[id]?.let { failures[id] = it; return null }
+		failed[id]?.let { failures[id] = it; return null }
 		return try {
-			val image = Hammer.image.get(from, id)
-			bytes += image.content.size
-			Hammer.image.add(to, image.name, image.extension, image.content).id.also { copies[id] = it; copied++ }
+			add(id).also { copies[id] = it }
 		} catch (e: OperationException) {
 			val reason = if (e.kind == "NotFound") "deleted" else e.message ?: e.kind
-			unreadable[id] = reason
+			failed[id] = reason
 			failures[id] = reason
 			null
 		}
 	}
 
 	/** Adds the image [id] there to the end of [entry]'s images here, noting a failure in [failures]. */
-	fun attach(id: Int, entry: Int) {
-		val copy = copy(id) ?: return
+	fun attach(id: Int, entry: Int, failures: MutableMap<Int, String>) {
+		val copy = copy(id, failures) ?: return
 		try {
 			Hammer.entry.images.add(to, entry, copy)
 		} catch (e: OperationException) {
 			failures[id] = e.message ?: e.kind
 		}
 	}
+
+	/**
+	 * Adds a copy of the image [id] there, its id here. The bytes pass through as the base64 Hammer sent,
+	 * since decoding and encoding them again would spend a large part of the call's fuel on each image.
+	 */
+	private fun add(id: Int): Int {
+		val reply = callJsonText("image.get", buildJsonObject { put("project", from); put("id", id) })
+		val content = stringRange(reply, "content") ?: throw OperationException("Failed", "Hammer sent image $id without its content")
+		val meta = Json.parseToJsonElement(reply.replaceRange(content, "")).jsonObject
+		bytes += (content.last - content.first + 1) / 4 * 3
+		val added = callJson(
+			"image.add",
+			buildJsonObject {
+				put("project", to)
+				put("name", meta.getValue("name").jsonPrimitive.content)
+				put("extension", meta.getValue("extension").jsonPrimitive.content)
+				put("content", reply.substring(content))
+			},
+		)
+		return added.jsonObject.getValue("id").jsonPrimitive.int
+	}
+}
+
+/** Where the string value of [key] lies in [json], between its quotes, for a value with no escapes such as base64. */
+private fun stringRange(json: String, key: String): IntRange? {
+	var found = json.indexOf("\"$key\"")
+	while (found >= 0) {
+		var at = found + key.length + 2
+		while (at < json.length && json[at].isWhitespace()) at++
+		if (at < json.length && json[at] == ':') {
+			at++
+			while (at < json.length && json[at].isWhitespace()) at++
+			if (at == json.length || json[at] != '"') return null
+			val end = json.indexOf('"', at + 1)
+			return if (end < 0) null else at + 1 until end
+		}
+		// The key's name as a value, such as an image named "content".
+		found = json.indexOf("\"$key\"", found + 1)
+	}
+	return null
 }
 
 private fun count(n: Int, one: String, many: String) = "$n ${if (n == 1) one else many}"
