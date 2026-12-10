@@ -20,7 +20,7 @@ Hammer can show, so each such reference is removed: an image on a line of its ow
 keeping the paragraphs around it one blank line apart, and one in a sentence goes with the space beside
 it, so no space is left doubled or at either end of the line. A scene that was only images goes, and the
 scenes around it stay one blank line apart. Only images written as `![alt](hammer://image/<id>)`, the form
-Hammer itself writes, go; an image with a title, a reference-style image, or one inside a code block stays
+Hammer itself writes, with the width and side an author gave one after a `?` if it has them, go; an image with a title, a reference-style image, or one inside a code block stays
 as written, as do other images, such as one from an https link. For a story with its images, use Hammer's
 own Markdown export (from Hammer 4.0), which writes a ZIP of the story's Markdown with its images.
 

@@ -1,6 +1,6 @@
 id = "scifi-names"
 name = "Sci-fi names"
-version = "0.1.0"
+version = "1.0.0"
 api = 1
 description = "Makes up names for science fiction, of aliens, hackers, and machines, of worlds, and of ships and companies, and adds the ones you pick to the encyclopedia."
 

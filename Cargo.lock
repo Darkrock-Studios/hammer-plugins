@@ -2227,9 +2227,9 @@ dependencies = [
 
 [[package]]
 name = "hammer-plugin-kit"
-version = "0.6.0"
+version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c13ea621d5bae7b69adedebd74c51186458083987661caa8b205fc470e10a0d8"
+checksum = "298251bf1f8e7284a06bfcedac94b0e5f969b883d7b6694cc321e60fa26f5b2e"
 dependencies = [
  "getrandom 0.3.4",
  "serde",
@@ -2238,9 +2238,9 @@ dependencies = [
 
 [[package]]
 name = "harper-brill"
-version = "2.11.0"
+version = "3.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "207556031f97f31da2785e1aad7405af95b4483c75c09e4554cb6993b6eab104"
+checksum = "e1fcd4306560f4cf50c3e73e96a09a0fb503cd59213e158166fcaba62c1d1c85"
 dependencies = [
  "harper-pos-utils",
  "serde_json",
@@ -2248,9 +2248,9 @@ dependencies = [
 
 [[package]]
 name = "harper-core"
-version = "2.11.0"
+version = "3.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f13df91e64d8853e30af2ae8cb16f7035cee348ae04d8c9c94588ab23e1042a9"
+checksum = "e297ce4ebe1d64b3dc938cf02e7b6b692634c069dc4c67549941bd5cf7b85754"
 dependencies = [
  "ammonia",
  "bitflags",
@@ -2260,6 +2260,7 @@ dependencies = [
  "fst",
  "harper-brill",
  "hashbrown 0.16.1",
+ "indexmap",
  "is-macro",
  "itertools 0.15.0",
  "levenshtein_automata",
@@ -2292,9 +2293,9 @@ dependencies = [
 
 [[package]]
 name = "harper-pos-utils"
-version = "2.11.0"
+version = "3.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f136bc3aacae324338a94df5a5a4185d4d66c1ddb01a6397d59e849b159b6dfd"
+checksum = "d8560ee17f2c045dd24149f803454fd9c99ac7658d51f6b2d115cdc6a4a115ec"
 dependencies = [
  "burn",
  "burn-ndarray",

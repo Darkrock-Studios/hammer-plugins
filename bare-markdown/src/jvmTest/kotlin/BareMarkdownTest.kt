@@ -105,8 +105,16 @@ class BareMarkdownTest {
 	}
 
 	@Test
+	fun `an image with a width or a side is removed too`() {
+		val scene = "Before.\n\n![image](hammer://image/5?w=50)\n\n![image](<hammer://image/7?w=30&align=left>)\n\n" +
+			"![image](hammer://image/8?align=right)\n\nAfter."
+		assertEquals("Before.\n\nAfter.", stripHammerImages(scene))
+		assertEquals("She saw the map and frowned.", stripHammerImages("She saw the map ![image](hammer://image/5?w=50) and frowned."))
+	}
+
+	@Test
 	fun `other images and text are left alone`() {
-		val scene = "Before.\n\n![cover](https://example.com/cover.png)\n\n![x](hammer://image/abc) and hammer://image/5."
+		val scene = "Before.\n\n![cover](https://example.com/cover.png)\n\n![x](hammer://image/abc) and hammer://image/5.\n\n![x](hammer://image/5?w=5%20) ![y](hammer://image/5?w=5 0)"
 		assertEquals(scene, stripHammerImages(scene))
 	}
 

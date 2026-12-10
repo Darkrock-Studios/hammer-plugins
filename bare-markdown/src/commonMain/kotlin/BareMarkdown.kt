@@ -37,13 +37,15 @@ fun bareMarkdownExport(request: ExportRequest): String {
 	}
 }
 
+// An image's layout follows its id after a `?`, `hammer://image/5?w=50&align=left`, in these characters only.
 private val hammerImage = Regex.escape(IMAGE_REFERENCE_PREFIX).let { prefix ->
-	Regex("""!\[[^\]\r\n]*\]\([ \t]*(?:<$prefix[0-9]+>|$prefix[0-9]+)[ \t]*\)""")
+	val reference = "$prefix[0-9]+(?:\\?[A-Za-z0-9=&]*)?"
+	Regex("""!\[[^\]\r\n]*\]\([ \t]*(?:<$reference>|$reference)[ \t]*\)""")
 }
 
 private fun Char?.isSpace() = this == ' ' || this == '\t'
 
-// Removes each image written as `![alt](hammer://image/<id>)`, the form Hammer writes. A line left blank
+// Removes each image written as `![alt](hammer://image/<id>)`, with or without a layout, the form Hammer writes. A line left blank
 // by it goes, and when the image was a paragraph of its own, so does one blank line beside it, keeping
 // paragraphs one blank line apart.
 internal fun stripHammerImages(markdown: String): String {

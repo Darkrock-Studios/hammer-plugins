@@ -13,10 +13,13 @@ class QuestionPage(val heading: String, val intro: String?, val questions: List<
 /** A question and its [number] in the whole set, from 1. */
 class Question(val number: Int, val text: String)
 
+/** The sets read so far by id: Hammer opens the package each time a resource is read. */
+private val sets = HashMap<String, QuestionSet>()
+
 /** The set in resources/sets/[id].md; one that is missing or has no questions fails. */
-fun questionSet(id: String): QuestionSet {
+fun questionSet(id: String): QuestionSet = sets.getOrPut(id) {
 	val text = resourceText("sets/$id.md") ?: error("There is no interview named $id")
-	return parseQuestionSet(text).takeIf { it.pages.isNotEmpty() } ?: error("The interview $id has no questions")
+	parseQuestionSet(text).takeIf { it.pages.isNotEmpty() } ?: error("The interview $id has no questions")
 }
 
 /**

@@ -1,6 +1,7 @@
 import hammer.ActionDriver
 import hammer.ActionReply
 import hammer.ActionRequest
+import hammer.EntityRef
 import hammer.FakeHammerHost
 import hammer.OperationException
 import hammer.TextFormat
@@ -18,6 +19,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
@@ -27,9 +29,28 @@ import hammer.ops.Entry
 
 class CharacterInterviewTest {
 	private val created = mutableListOf<JsonObject>()
+	private val updated = mutableListOf<JsonObject>()
+
+	/** The project's entries by id, which entry.read and entry.update work on. */
+	private val entries = mutableMapOf(
+		4 to Entry(id = 4, name = "Tomas", text = "A smuggler.", tags = listOf("crew"), aliases = listOf("Tom")),
+		5 to Entry(id = 5, name = "Ines"),
+	)
 
 	init {
-		host = FakeHammerHost(mapOf("entry.create" to ::createEntry))
+		host = FakeHammerHost(mapOf("entry.create" to ::createEntry, "entry.read" to ::readEntry, "entry.update" to ::updateEntry))
+	}
+
+	private fun entry(input: JsonObject) =
+		entries[input["id"]!!.jsonPrimitive.int] ?: throw OperationException("NotFound", "No such entry")
+
+	private fun readEntry(input: JsonObject): JsonElement = Json.encodeToJsonElement(entry(input))
+
+	private fun updateEntry(input: JsonObject): JsonElement {
+		val entry = entry(input)
+		if (input["project"]!!.jsonPrimitive.content == "Locked") throw OperationException("PermissionDenied", "Not allowed")
+		updated += input
+		return Json.encodeToJsonElement(entry.copy(text = input["text"]!!.jsonPrimitive.content).also { entries[it.id] = it })
 	}
 
 	private fun createEntry(input: JsonObject): JsonElement {
@@ -41,7 +62,16 @@ class CharacterInterviewTest {
 	private fun driver(project: String = "Storm") = ActionDriver("interview", ::interview, project)
 
 	/** The interview started for Mara with the quick set, on its first page of questions. */
-	private fun mara(project: String = "Storm") = driver(project).open().fill("name", "Mara").run()
+	private fun mara(project: String = "Storm") = driver(project).open().run().fill("name", "Mara").press("next")
+
+	/** An interview for an existing entry, on the page picking it. */
+	private fun existing(project: String = "Storm") = driver(project).open().fill("to", "existing").run()
+
+	/** The quick interview started for the entry [id], on its first page of questions. */
+	private fun interviewing(id: Int, project: String = "Storm") = existing(project).fill("entry", EntityRef("entry", id)).press("next")
+
+	/** Goes from the first page of the quick interview's questions to its review. */
+	private fun ActionDriver.review() = press("next").press("next").press("next").press("next")
 
 	private val ActionDriver.title get() = page!!.title
 	private val ActionDriver.markdown get() = page!!.markdown
@@ -63,13 +93,45 @@ class CharacterInterviewTest {
 	}
 
 	@Test
-	fun `the manifest's first page offers the sets the plugin has`() {
-		val fields = ActionDriver.manifestFields("interview")
-		assertEquals(listOf("name", "set"), fields.map { it.key })
-		assertTrue(fields[0].required)
-		assertEquals(TextFormat.Plain, fields[0].format)
-		assertEquals(setOptions().map { it.value to it.label }, fields[1].options.map { it.value to it.label })
-		assertEquals(DEFAULT_SET, fields[1].initial())
+	fun `the manifest's first page asks only where the answers go, and back shows it again`() {
+		val driver = driver().open()
+		fun fields() = driver.page!!.fields.map { field -> Triple(field.key, field.label, field.options.map { it.value to it.label }) }
+		val manifest = fields()
+		assertTrue(driver.requests.isEmpty())
+		assertEquals(listOf("to"), manifest.map { it.first })
+		assertEquals(listOf("new", "existing"), manifest.single().third.map { it.first })
+		assertEquals("new", driver.value("to"))
+
+		driver.fill("to", "existing").run().press("back")
+		assertEquals(manifest, fields())
+		assertEquals("existing", driver.value("to"))
+		assertEquals(listOf("next"), driver.page!!.buttons.map { it.id })
+	}
+
+	@Test
+	fun `a new entry is named, and an existing one is picked from the people in the encyclopedia`() {
+		val sets = listOf(
+			"quick" to "Quick (12 questions)", "full" to "Full (33 questions)", "proust" to "Proust questionnaire (31 questions)",
+		)
+		val new = driver().open().run().page!!
+		assertEquals(listOf("name", "set"), new.fields.map { it.key })
+		assertTrue(new.fields[0].required)
+		assertEquals(TextFormat.Plain, new.fields[0].format)
+
+		val existing = existing().page!!
+		assertEquals(listOf("entry", "set"), existing.fields.map { it.key })
+		val picker = existing.fields[0]
+		assertEquals("entity", picker.type)
+		assertTrue(picker.required)
+		assertEquals(listOf("entry"), picker.kinds)
+		assertEquals(listOf("person"), picker.entryTypes)
+		assertFalse(picker.multiple)
+
+		for (page in listOf(new, existing)) {
+			assertEquals(sets, page.fields[1].options.map { it.value to it.label })
+			assertEquals("quick", page.fields[1].initial())
+			assertEquals(listOf("back" to false, "next" to true), page.buttons.map { it.id to it.validate })
+		}
 	}
 
 	@Test
@@ -99,8 +161,7 @@ class CharacterInterviewTest {
 	@Test
 	fun `each page of questions is titled with the name and where it is, and the last leads to the review`() {
 		val driver = mara()
-		assertEquals(Interview("Mara", "quick", 1), driver.state<Interview>())
-		assertEquals("""{"name":"Mara","set":"quick","step":1}""", driver.page!!.state.toString())
+		assertEquals("""{"name":"Mara","set":"quick","step":2}""", driver.page!!.state.toString())
 
 		val first = driver.page!!
 		assertEquals("Picture them sitting across from you. Answer as they would, or in your own words about them.", first.markdown)
@@ -116,7 +177,7 @@ class CharacterInterviewTest {
 			titles,
 		)
 		assertEquals("Mara: Review", driver.title)
-		assertEquals(listOf("back", "create"), driver.page!!.buttons.map { it.id })
+		assertEquals(listOf("back", "write"), driver.page!!.buttons.map { it.id })
 		assertEquals("Create entry", driver.page!!.buttons.single { it.primary }.label)
 		assertTrue(driver.page!!.fields.isEmpty())
 
@@ -128,7 +189,7 @@ class CharacterInterviewTest {
 	}
 
 	@Test
-	fun `back keeps what was typed, back to the first page and forward again`() {
+	fun `back keeps what was typed, back to the name and forward again`() {
 		val driver = mara().fill("q1", "Mara, or *Captain*").press("next").fill("q4", "The sea").press("back")
 		assertEquals("Mara, or *Captain*", driver.value("q1"))
 		assertEquals("", driver.value("q2"))
@@ -139,9 +200,8 @@ class CharacterInterviewTest {
 		assertEquals(listOf("name", "set"), first.fields.map { it.key })
 		assertEquals(listOf("Mara", "quick"), first.fields.map { it.initial() })
 		assertTrue(first.fields[0].required)
-		assertEquals(setOptions().map { it.value }, first.fields[1].options.map { it.value })
-		assertEquals(listOf("next"), first.buttons.map { it.id })
-		assertEquals(0, driver.state<Interview>()!!.step)
+		assertEquals(listOf("back", "next"), first.buttons.map { it.id })
+		assertEquals(1, driver.state<Interview>()!!.step)
 
 		driver.fill("name", "Mara Vell").press("next")
 		assertEquals("Mara Vell: Who they are (1 of 4)", driver.title)
@@ -202,7 +262,7 @@ class CharacterInterviewTest {
 		val driver = mara()
 			.fill("q1", "# Names\n\nMara.\n\n## At sea\n\n*Captain*.\n\n```\n# kept\n```\n\n#1 on deck")
 			.fill("q2", "### Days\n\nNets.")
-			.press("next").press("next").press("next").press("next")
+			.review()
 		val expected = """
 			## Who they are
 
@@ -233,7 +293,7 @@ class CharacterInterviewTest {
 
 	/** The entry written for Mara with [answer] to the first question and "Nets." to the second. */
 	private fun entryWith(answer: String) = mara().fill("q1", answer).fill("q2", "Nets.")
-		.press("next").press("next").press("next").press("next")
+		.review()
 		.markdown!!
 		.removePrefix("## Who they are\n\n**What do people call you, and what do you wish they called you?**\n\n")
 		.removeSuffix("\n\n**What do you do with your days?**\n\nNets.")
@@ -252,6 +312,39 @@ class CharacterInterviewTest {
 		assertEquals("A ```span``` here", entryWith("A ```span``` here"))
 	}
 
+	/** Text whose code starts on a list item's or a quote's first line, and so ends with it: none is left open. */
+	private val contained = listOf(
+		"- ```\n  salt\n  ```",
+		"1. ~~~\n   salt\n   ~~~",
+		"- ```\n  salt\n\n  rope\n  ```\n\nAfter",
+		"- ```\n  salt",
+		"- ```\n  salt\nAfter",
+		"> ```\n> salt",
+		"> - ```\n>   salt\n>   ```",
+	)
+
+	@Test
+	fun `code that ends with its list item or quote in an answer is left as it is`() {
+		for (answer in contained) assertEquals(answer, entryWith(answer))
+	}
+
+	@Test(timeout = 5000)
+	fun `code in deeply nested quotes is read quickly when a line leaves one of them`() {
+		val answer = "> ".repeat(60) + "```\n" + "> ".repeat(59) + "salt"
+		assertEquals(answer, entryWith(answer))
+	}
+
+	@Test
+	fun `a fence an answer opens after a list item's code is closed`() {
+		assertEquals("- ```\n  salt\n```\nrope\n```", entryWith("- ```\n  salt\n```\nrope"))
+	}
+
+	@Test
+	fun `a heading after a list item's code sits under its page's, and one in the code is kept`() {
+		assertEquals("- ```\n  # kept\n  ```\n### Later", entryWith("- ```\n  # kept\n  ```\n# Later"))
+		assertEquals("- ```\n  # kept\n### Later", entryWith("- ```\n  # kept\n# Later"))
+	}
+
 	@Test
 	fun `text over a line of equals signs is a heading under its page's`() {
 		assertEquals("### Names\n\nMara.\n\n#### Later", entryWith("Names\n===\n\nMara.\n\n## Later"))
@@ -265,7 +358,7 @@ class CharacterInterviewTest {
 
 	@Test
 	fun `create entry adds the person and opens them`() {
-		val driver = reviewed().press("create")
+		val driver = reviewed().press("write")
 		val input = created.single()
 		assertEquals(listOf("Storm", "Mara", "person", review), listOf("project", "name", "type", "text").map { input[it]!!.jsonPrimitive.content })
 		assertEquals("entry" to 12, driver.opened?.let { it.place to it.id })
@@ -275,23 +368,160 @@ class CharacterInterviewTest {
 
 	@Test
 	fun `a refused entry says why and stays on the review`() {
-		val driver = reviewed("Locked").press("create")
+		val driver = reviewed("Locked").press("write")
 		assertEquals(mapOf("" to "Not allowed"), driver.errors)
 		assertEquals("Mara: Review", driver.title)
 		assertFalse(driver.ended)
 		assertTrue(created.isEmpty() && driver.messages.isEmpty())
 	}
 
+	/** What [tomas] adds to the entry. */
+	private val added = "## Who they are\n\n**What do you do with your days?**\n\nRuns salt."
+
+	/** Tomas's interview with one answer, at its review. */
+	private fun tomas(project: String = "Storm") = interviewing(4, project).fill("q2", "Runs salt.").review()
+
+	@Test
+	fun `interviewing an existing entry goes by its name, and adds the answers after its text`() {
+		val driver = interviewing(4)
+		assertEquals("Tomas: Who they are (1 of 4)", driver.title)
+		driver.fill("q2", "Runs salt.").review()
+		assertEquals("Tomas: Review", driver.title)
+		assertTrue(driver.markdown!!.endsWith(added))
+		assertFalse("A smuggler." in driver.markdown!!)
+		assertEquals(listOf("back" to "Back", "write" to "Add to entry"), driver.page!!.buttons.map { it.id to it.label })
+		assertTrue(updated.isEmpty())
+
+		driver.press("write")
+		// Only the text is sent, so Hammer leaves the name, tags, and aliases as they are.
+		assertEquals(setOf("project", "id", "text"), updated.single().keys)
+		assertEquals("Storm", updated.single()["project"]!!.jsonPrimitive.content)
+		assertEquals("A smuggler.\n\n$added", entries.getValue(4).text)
+		assertTrue(created.isEmpty())
+		assertEquals("entry" to 4, driver.opened?.let { it.place to it.id })
+		assertEquals(listOf("Added the interview to Tomas"), driver.messages)
+		assertTrue(driver.ended)
+	}
+
+	@Test
+	fun `the answers go after the entry's text as it is when they are added`() {
+		val driver = tomas()
+		entries[4] = entries.getValue(4).copy(text = "A smuggler, retired.")
+		driver.press("write")
+		assertTrue(entries.getValue(4).text.startsWith("A smuggler, retired.\n\n## Who they are\n"))
+	}
+
+	/** What comes before the interview once it is added to an entry with [text]. */
+	private fun before(text: String): String {
+		entries[4] = entries.getValue(4).copy(text = text)
+		tomas().press("write")
+		return entries.getValue(4).text.removeSuffix(added)
+	}
+
+	@Test
+	fun `one blank line parts an entry's text from the interview`() {
+		assertEquals("A smuggler.\n\n", before("A smuggler."))
+		assertEquals("A smuggler.\n\n", before("A smuggler.\n"))
+		assertEquals("A smuggler.\n\n", before("A smuggler.\n\n\n"))
+		assertEquals("  A smuggler.\n\n", before("  A smuggler."))
+		assertEquals("", before(""))
+		assertEquals("", before(" \n"))
+	}
+
+	@Test
+	fun `a code fence an entry leaves open is closed before the interview`() {
+		assertEquals("Code:\n~~~~\n~~~\nsalt\n~~~~\n\n", before("Code:\n~~~~\n~~~\nsalt"))
+		assertEquals("```\nsalt\n```\n\n", before("```\nsalt\n```"))
+		// In a list item, a fence that is not indented would end the item and open another.
+		assertEquals("- Cargo\n  ```\n  salt\n  ```\n\n", before("- Cargo\n  ```\n  salt"))
+	}
+
+	@Test
+	fun `code that ends with its list item or quote in an entry is left as it is`() {
+		for (text in contained) assertEquals("$text\n\n", before(text))
+	}
+
+	@Test
+	fun `a fence on a line of its own under a list item runs past the item, as Hammer reads it`() {
+		assertEquals("- Cargo\n  ```\n  salt\n\nAfter\n  ```\n\n", before("- Cargo\n  ```\n  salt\n\nAfter"))
+	}
+
+	@Test
+	fun `an existing entry has to be picked`() {
+		val state = existing().page!!.state
+		for (input in listOf("""{"entry":null}""", """{"entry":{"kind":"scene","id":4}}""")) {
+			val reply = next(state, Json.parseToJsonElement(input) as JsonObject)
+			assertEquals(mapOf("entry" to "Pick a character"), reply.errors, input)
+		}
+	}
+
+	@Test
+	fun `a picked entry that cannot be read says why on the page it was picked on`() {
+		val driver = interviewing(99)
+		assertEquals(mapOf("entry" to "No such entry"), driver.errors)
+		assertEquals(listOf("entry", "set"), driver.page!!.fields.map { it.key })
+		driver.fill("entry", EntityRef("entry", 4)).press("next")
+		assertEquals("Tomas: Who they are (1 of 4)", driver.title)
+	}
+
+	@Test
+	fun `an entry deleted before the answers are added, or one refused, keeps them on the review`() {
+		val deleted = tomas()
+		val entry = entries.remove(4)!!
+		deleted.press("write")
+		assertEquals(mapOf("" to "No such entry"), deleted.errors)
+		assertEquals("Tomas: Review", deleted.title)
+
+		entries[4] = entry
+		val locked = tomas("Locked").press("write")
+		assertEquals(mapOf("" to "Not allowed"), locked.errors)
+		assertFalse(locked.ended)
+		assertEquals("A smuggler.", entries.getValue(4).text)
+	}
+
+	@Test
+	fun `with nothing answered there is nothing to add to an existing entry`() {
+		val driver = interviewing(4).review()
+		assertEquals("No question has an answer, so there is nothing to add to the entry.", driver.markdown)
+		assertEquals(listOf("back"), driver.page!!.buttons.map { it.id })
+		interview(ActionRequest("interview", "Storm", button = "write", state = driver.page!!.state))
+		assertTrue(updated.isEmpty())
+	}
+
+	@Test
+	fun `going back and changing where the answers go keeps the name, the pick, and the answers`() {
+		val driver = mara().fill("q2", "Mends nets.").press("back").press("back")
+		driver.fill("to", "existing").press("next").fill("entry", EntityRef("entry", 4)).press("next")
+		assertEquals("Tomas: Who they are (1 of 4)", driver.title)
+		assertEquals("Mends nets.", driver.value("q2"))
+
+		driver.press("back").fill("entry", EntityRef("entry", 5)).press("back").press("next")
+		assertEquals("""{"kind":"entry","id":5}""", driver.values.getValue("entry").toString())
+		driver.press("next")
+		assertEquals("Ines: Who they are (1 of 4)", driver.title)
+
+		driver.press("back").press("back").fill("to", "new").press("next")
+		assertEquals("Mara", driver.value("name"))
+		driver.press("next").review().press("write")
+		assertEquals("Mara", created.single()["name"]!!.jsonPrimitive.content)
+		assertTrue(updated.isEmpty())
+	}
+
+	@Test
+	fun `back from the name keeps it, even one Hammer would refuse, and the interview picked`() {
+		val driver = driver().open().run().fill("name", "bad~name").fill("set", "full").press("back").press("next")
+		assertEquals(listOf("bad~name", "full"), listOf("name", "set").map { driver.value(it) })
+	}
+
 	@Test
 	fun `a name Hammer would refuse is pointed out on the page it was typed on`() {
-		val driver = driver().open().fill("name", "bad~name").run()
+		val driver = driver().open().run().fill("name", "bad~name").press("next")
 		assertEquals(mapOf("name" to "A name cannot have ~"), driver.errors)
 		assertEquals(listOf("name", "set"), driver.page!!.fields.map { it.key })
-		assertNull(driver.page!!.state)
 
-		driver.fill("name", "  Mara  ").run().press("back").fill("name", "Mara.").press("next")
+		driver.fill("name", "  Mara  ").press("next").press("back").fill("name", "Mara.").press("next")
 		assertEquals(mapOf("name" to "A name cannot end with a dot"), driver.errors)
-		assertEquals(0, driver.state<Interview>()!!.step)
+		assertEquals(1, driver.state<Interview>()!!.step)
 		driver.fill("name", "Mara").press("next")
 		assertEquals("Mara: Who they are (1 of 4)", driver.title)
 
@@ -319,7 +549,7 @@ class CharacterInterviewTest {
 		assertEquals(emptyMap<String, String>(), driver.state<Interview>()!!.answers)
 		driver.press("next").press("next").press("next")
 		assertEquals("No question has an answer, so the entry for Mara will have no text.", driver.markdown)
-		driver.press("create")
+		driver.press("write")
 		assertEquals("", created.single()["text"]!!.jsonPrimitive.content)
 	}
 
@@ -330,7 +560,7 @@ class CharacterInterviewTest {
 	fun `a state it cannot read starts again on the first page with what it can`() {
 		for (state in listOf(null, JsonPrimitive("nonsense"), buildJsonObject { put("name", 3) })) {
 			val reply = next(state)
-			assertEquals(listOf("", "quick"), reply.page!!.fields.map { it.initial() }, "$state")
+			assertEquals(listOf("to" to "new"), reply.page!!.fields.map { it.key to it.initial() }, "$state")
 			assertEquals("This interview could not carry on from where it was left, so it starts again here", reply.message)
 		}
 
@@ -343,17 +573,27 @@ class CharacterInterviewTest {
 				put("quick/2", 7)
 			}
 		})
-		assertEquals(listOf("Mara", "quick"), stale.page!!.fields.map { it.initial() })
-		val restarted = next(stale.page!!.state, buildJsonObject {
+		val character = next(stale.page!!.state, buildJsonObject { put("to", "new") })
+		assertEquals(listOf("Mara", "quick"), character.page!!.fields.map { it.initial() })
+		val restarted = next(character.page!!.state, buildJsonObject {
 			put("name", "Mara")
 			put("set", "quick")
 		})
 		assertEquals("Mara: Who they are (1 of 4)", restarted.page!!.title)
 		assertEquals("Kept", restarted.page!!.fields[0].initial())
 
-		val past = next(stateOf(Interview("Mara", "full", 42)))
+		val past = next(next(stateOf(Interview("Mara", "full", 42))).page!!.state, buildJsonObject { put("to", "new") })
 		assertEquals(listOf("Mara", "full"), past.page!!.fields.map { it.initial() })
 		assertTrue(created.isEmpty())
+	}
+
+	@Test
+	fun `starting again keeps an entry that was picked`() {
+		val state = interviewing(4).page!!.state as JsonObject
+		val reply = next(JsonObject(state + ("step" to JsonPrimitive(42))))
+		assertEquals(listOf("to" to "existing"), reply.page!!.fields.map { it.key to it.initial() })
+		val character = next(reply.page!!.state, buildJsonObject { put("to", "existing") })
+		assertEquals("""{"kind":"entry","id":4}""", character.page!!.fields[0].default.toString())
 	}
 
 	@Test
