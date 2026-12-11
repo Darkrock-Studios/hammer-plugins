@@ -186,9 +186,9 @@ line; Hammer hands each line to the plugin and writes back its reply. The plugin
 listed with its SHA-256 digest and size, computed when the plugin is built. It speaks protocol revisions
 from 2024-11-05 to 2026-07-28: clients of the newer revision skip `initialize`, ask `server/discover`,
 and name their version on every request, so each request is answered by the revision it names. Its tools
-are what `ops.list` returns it, less `ops.list` itself and whatever its settings leave out; settings are
-read for every message. `text_count` and `text_find` are Hammer's `text.count` and `text.find` where it
-has them. On a Hammer without, the plugin works them out itself, reading `scene.read.many` a page at a
+are what `ops.list` returns it, less `ops.list` itself, operations that carry raw bytes, and whatever
+its settings leave out; settings are read for every message. `text_count` and `text_find` are Hammer's
+`text.count` and `text.find` where it has them. On a Hammer without, the plugin works them out itself, reading `scene.read.many` a page at a
 time and keeping only counts and the matches asked for; it reads past `*`, `~~`, `==`, and styling tags,
 but takes other markdown as text. Each call reads every scene in its scope, since `text_find`'s total is
 exact. A failed

@@ -34,6 +34,13 @@ class McpTest {
 								put("access", "read")
 								putJsonObject("input") { put("type", "object") }
 							})
+							add(buildJsonObject {
+								put("name", "image.bytes")
+								put("description", "One image's bytes.")
+								put("access", "read")
+								putJsonObject("input") { put("type", "object") }
+								put("bytes", "output")
+							})
 						})
 					}
 				},
@@ -116,6 +123,13 @@ class McpTest {
 		val call = send("tools/call", buildJsonObject { put("name", "project_list") }, MODERN).result()
 		assertEquals("complete", call.getValue("resultType").jsonPrimitive.content)
 		assertFalse(call.getValue("isError").jsonPrimitive.content.toBoolean())
+	}
+
+	@Test
+	fun operationsCarryingRawBytesAreNotTools() {
+		val tools = send("tools/list").result().getValue("tools").jsonArray.map { it.jsonObject.getValue("name").jsonPrimitive.content }
+		assertTrue("project_list" in tools)
+		assertFalse("image_bytes" in tools)
 	}
 
 	@Test

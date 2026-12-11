@@ -34,8 +34,15 @@ private class Settings(val changes: Boolean = false, val deletes: Boolean = fals
 @Serializable
 private class OperationList(val operations: List<Operation>)
 
+/** [bytes] is set on operations that carry raw bytes, which a plugin's JSON calls can't read. */
 @Serializable
-internal class Operation(val name: String, val description: String, val access: String, val input: JsonObject)
+internal class Operation(
+	val name: String,
+	val description: String,
+	val access: String,
+	val input: JsonObject,
+	val bytes: String? = null,
+)
 
 /** The line to answer [request] with, or null when it needs none. */
 fun mcpReply(request: CommandRequest): String? = handle(request.line, request.settings<Settings>())?.toString()
@@ -185,9 +192,10 @@ private fun tools(settings: Settings): List<Tool> {
 		.operations.also { operations = it }
 	// tools/list already describes every tool, filtered by the settings, which ops.list is not. Two
 	// operations whose tool names collide are both left out; one of the plugin's own tools gives way to
-	// an operation named like it, whatever the settings make of that operation.
+	// an operation named like it, whatever the settings make of that operation. Operations carrying raw
+	// bytes are left out; each has a base64 twin, such as image.get for image.bytes.
 	val hosted = ops.map { toolName(it.name) }.toSet()
-	return ops.filter { it.name != OPS_LIST && settings.allows(it.access) }
+	return ops.filter { it.name != OPS_LIST && it.bytes == null && settings.allows(it.access) }
 		.map { op -> Tool(toolName(op.name), op.description, op.access, op.input) { callJsonText(op.name, it) } }
 		.groupBy { it.name }
 		.mapNotNull { (_, tools) -> tools.singleOrNull() }
