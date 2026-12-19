@@ -201,4 +201,31 @@ class Ao3Test {
 	fun `a paragraph of an image's name, as a Hammer without image blocks sends one, stays a paragraph`() {
 		assertEquals("===== Chapter 1 of 1: One =====\n\n<p>Cat</p>\n", export(chapter("One", "[${paragraph("Cat")}]")))
 	}
+
+	@Test
+	fun `an aligned paragraph or heading keeps its alignment as AO3's align attribute`() {
+		val scene = """[
+			{"type": "paragraph", "align": "center", "spans": [{"text": "---A few weeks later---", "bold": true, "italic": true}]},
+			{"type": "paragraph", "align": "right", "spans": [{"text": "Yours."}]},
+			{"type": "paragraph", "align": "justify", "spans": [{"text": "Even."}]},
+			{"type": "paragraph", "align": "left", "spans": [{"text": "Plain."}]},
+			{"type": "heading", "level": 1, "align": "center", "spans": [{"text": "Part One"}]}
+		]"""
+		assertEquals(
+			"===== Chapter 1 of 1: One =====\n\n" +
+				"<p align=\"center\"><em><strong>---A few weeks later---</strong></em></p>\n" +
+				"<p align=\"right\">Yours.</p>\n" +
+				"<p align=\"justify\">Even.</p>\n" +
+				"<p align=\"left\">Plain.</p>\n" +
+				"<h4 align=\"center\">Part One</h4>\n",
+			export(chapter("One", scene)),
+		)
+	}
+
+	@Test
+	fun `a paragraph with no alignment, or one this plugin does not know, has no align attribute`() {
+		assertEquals("<p>Plain</p>", blockHtml(Block.Paragraph(listOf(Span("Plain")))))
+		assertEquals("<p>Odd</p>", blockHtml(Block.Paragraph(listOf(Span("Odd")), align = "\"><script>")))
+		assertEquals("<h5>Odd</h5>", blockHtml(Block.Heading(2, listOf(Span("Odd")), align = "diagonal")))
+	}
 }

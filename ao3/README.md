@@ -15,7 +15,8 @@ the story is one text, with no markers.
 
 ## What it writes
 
-Every paragraph is a `<p>`. Italics are `<em>`, bold `<strong>`, strikethrough `<s>`, and inline code
+Every paragraph is a `<p>`, with `align` when the author aligned it (left, center, right, or justify; a
+heading too), which AO3 keeps where it drops `style`. Italics are `<em>`, bold `<strong>`, strikethrough `<s>`, and inline code
 `<code>`; links to http, https, and mailto are kept, and others left as their text. Headings in a scene
 are `<h4>` to `<h6>`, below AO3's own chapter title. Lists, quotations, code blocks, and tables are
 `<ul>`/`<ol>`, `<blockquote>`, `<pre>`, and `<table>`. `<`, `>`, and `&` in the text are escaped, so
