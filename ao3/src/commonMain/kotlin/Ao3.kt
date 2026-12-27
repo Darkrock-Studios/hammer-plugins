@@ -20,12 +20,12 @@ enum class SceneBreak(val html: String) {
 	Blank("<p>&nbsp;</p>"),
 }
 
-/** One of the blocks Hammer parses a scene into, keyed by `type`. */
+/** One of the blocks Hammer parses a scene into, keyed by `type`. An aligned paragraph or heading has `align`. */
 @Serializable
 sealed interface Block {
 	@Serializable
 	@SerialName("paragraph")
-	class Paragraph(val spans: List<Span>) : Block
+	class Paragraph(val spans: List<Span>, val align: String? = null) : Block
 
 	@Serializable
 	@SerialName("blank")
@@ -33,7 +33,7 @@ sealed interface Block {
 
 	@Serializable
 	@SerialName("heading")
-	class Heading(val level: Int, val spans: List<Span>) : Block
+	class Heading(val level: Int, val spans: List<Span>, val align: String? = null) : Block
 
 	/** Nested items come flattened in reading order, each with its own depth. */
 	@Serializable
@@ -121,11 +121,11 @@ private fun decode(element: JsonElement): Block? = try {
 
 /** Null when the block holds nothing to show. */
 internal fun blockHtml(block: Block): String? = when (block) {
-	is Block.Paragraph -> block.spans.takeUnless { it.isBlank() }?.let { "<p>${spansHtml(it)}</p>" }
+	is Block.Paragraph -> block.spans.takeUnless { it.isBlank() }?.let { "<p${alignAttribute(block.align)}>${spansHtml(it)}</p>" }
 	is Block.Heading -> block.spans.takeUnless { it.isBlank() }?.let {
 		// AO3 shows the work's title as h2 and a chapter's as h3, so a scene's own headings sit below them.
 		val tag = "h${(block.level + 3).coerceIn(4, 6)}"
-		"<$tag>${spansHtml(it)}</$tag>"
+		"<$tag${alignAttribute(block.align)}>${spansHtml(it)}</$tag>"
 	}
 	is Block.Listing -> block.items.takeUnless { items -> items.all { it.spans.isBlank() } }?.let(::listHtml)
 	is Block.Quote -> block.paragraphs.filterNot { it.isBlank() }.takeUnless { it.isEmpty() }?.let { paragraphs ->
@@ -137,6 +137,11 @@ internal fun blockHtml(block: Block): String? = when (block) {
 	is Block.Image -> "<img alt=\"${attribute(block.name)}\" src=\"\">"
 	Block.Blank, Block.Rule -> null
 }
+
+private val alignments = setOf("left", "center", "right", "justify")
+
+/** AO3's sanitizer keeps `align` but not `style`, so the alignment is the attribute, for the values it means. */
+private fun alignAttribute(align: String?) = if (align in alignments) " align=\"$align\"" else ""
 
 private fun List<Span>.isBlank() = all { it.text.isBlank() }
 
