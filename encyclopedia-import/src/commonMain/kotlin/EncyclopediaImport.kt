@@ -8,8 +8,6 @@ import hammer.ActionReply.Page
 import hammer.ActionRequest
 import hammer.IMAGE_REFERENCE_PREFIX
 import hammer.OperationException
-import hammer.callJson
-import hammer.callJsonText
 import hammer.input
 import hammer.markdownText
 import hammer.ops.EntryKind
@@ -19,12 +17,6 @@ import hammer.progress
 import hammer.state
 import hammer.stateOf
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.int
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
 
 /** What to copy: the project to copy from, one entry type or [ALL], and a tag, or blank for any. */
 @Serializable
@@ -72,7 +64,18 @@ private val TYPES = listOf(
 	EntryKind.Idea to "Ideas",
 )
 
+/** The operations that carry an image's bytes raw, which Hammer has from 4.1. */
+private val RAW_BYTES = setOf("image.bytes", "image.add.bytes")
+
 fun importEncyclopedia(request: ActionRequest): ActionReply = try {
+	// Checked on every call, since a kept run may go on in another Hammer.
+	if (Hammer.ops.list().operations.map { it.name }.containsAll(RAW_BYTES)) reply(request)
+	else ActionReply.message("Encyclopedia Import needs Hammer 4.1 or later")
+} catch (e: OperationException) {
+	ActionReply(errors = mapOf("" to (e.message ?: "Hammer could not read the projects")))
+}
+
+private fun reply(request: ActionRequest): ActionReply =
 	when (request.button) {
 		"preview" -> preview(request, request.input())
 		"copy" -> request.state<Selection>()?.let { start(request, it) }
@@ -81,9 +84,6 @@ fun importEncyclopedia(request: ActionRequest): ActionReply = try {
 		// Opening, Back, or a button no page of this version has.
 		else -> null
 	} ?: pickPage(request, request.state<Selection>() ?: Selection())
-} catch (e: OperationException) {
-	ActionReply(errors = mapOf("" to (e.message ?: "Hammer could not read the projects")))
-}
 
 private fun otherProjects(request: ActionRequest) =
 	Hammer.project.list().projects.filter { it.name != request.project && it.projectId != request.project }.map { it.name }
@@ -327,6 +327,9 @@ private class ImageCopier(private val from: String, private val to: String, copi
 	val copies = copies.toMutableMap()
 	val failed = failed.toMutableMap()
 
+	/** The images there by id, for the names and extensions their bytes come without. */
+	private val images by lazy { Hammer.image.list(from).images.associateBy { it.id } }
+
 	/** Bytes of images read in this call. */
 	var bytes = 0L
 		private set
@@ -355,45 +358,13 @@ private class ImageCopier(private val from: String, private val to: String, copi
 		}
 	}
 
-	/**
-	 * Adds a copy of the image [id] there, its id here. The bytes pass through as the base64 Hammer sent,
-	 * since decoding and encoding them again would spend a large part of the call's fuel on each image.
-	 */
+	/** Adds a copy of the image [id] there, its id here. */
 	private fun add(id: Int): Int {
-		val reply = callJsonText("image.get", buildJsonObject { put("project", from); put("id", id) })
-		val content = stringRange(reply, "content") ?: throw OperationException("Failed", "Hammer sent image $id without its content")
-		val meta = Json.parseToJsonElement(reply.replaceRange(content, "")).jsonObject
-		bytes += (content.last - content.first + 1) / 4 * 3
-		val added = callJson(
-			"image.add",
-			buildJsonObject {
-				put("project", to)
-				put("name", meta.getValue("name").jsonPrimitive.content)
-				put("extension", meta.getValue("extension").jsonPrimitive.content)
-				put("content", reply.substring(content))
-			},
-		)
-		return added.jsonObject.getValue("id").jsonPrimitive.int
+		val image = images[id] ?: throw OperationException("NotFound", "There is no image $id")
+		val content = Hammer.image.bytes(from, id)
+		bytes += content.size
+		return Hammer.image.add.bytes(to, image.name, image.extension, content).id
 	}
-}
-
-/** Where the string value of [key] lies in [json], between its quotes, for a value with no escapes such as base64. */
-private fun stringRange(json: String, key: String): IntRange? {
-	var found = json.indexOf("\"$key\"")
-	while (found >= 0) {
-		var at = found + key.length + 2
-		while (at < json.length && json[at].isWhitespace()) at++
-		if (at < json.length && json[at] == ':') {
-			at++
-			while (at < json.length && json[at].isWhitespace()) at++
-			if (at == json.length || json[at] != '"') return null
-			val end = json.indexOf('"', at + 1)
-			return if (end < 0) null else at + 1 until end
-		}
-		// The key's name as a value, such as an image named "content".
-		found = json.indexOf("\"$key\"", found + 1)
-	}
-	return null
 }
 
 private fun count(n: Int, one: String, many: String) = "$n ${if (n == 1) one else many}"
