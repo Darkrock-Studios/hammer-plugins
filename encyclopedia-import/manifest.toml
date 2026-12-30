@@ -6,6 +6,7 @@ description = "Copies encyclopedia entries, with their images, tags, and aliases
 
 [permissions]
 operations = [
+	"ops.list",
 	"project.list",
 	"entry.list",
 	"entry.read",

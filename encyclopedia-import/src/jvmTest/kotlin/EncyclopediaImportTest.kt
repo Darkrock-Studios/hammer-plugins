@@ -39,6 +39,8 @@ class EncyclopediaImportTest {
 	private val projects = mutableMapOf<String, Project>()
 	private val imageReads = mutableListOf<Int>()
 	private val refuse = mutableSetOf<String>()
+	private val permitted = Regex("\"([a-z.]+)\"").findAll(java.io.File("manifest.toml").readText().substringAfter("operations = [").substringBefore("]"))
+		.map { it.groupValues[1] }.toSet()
 	private val offered = mutableListOf("image.bytes", "image.add.bytes")
 	private val refuseExtensions = mutableSetOf<String>()
 
@@ -66,10 +68,15 @@ class EncyclopediaImportTest {
 				"image.list" to ::imageList,
 				"entry.images.add" to ::imagesAdd,
 				"ops.list" to { _ -> obj { put("operations", JsonArray(offered.map(::operation))) } },
-			),
-			bytesOutput = mapOf("image.bytes" to ::imageBytes),
-			bytesInput = mapOf("image.add.bytes" to ::imageAdd),
+			).mapValues { (name, answer) -> { input: JsonObject -> permit(name); answer(input) } },
+			bytesOutput = mapOf("image.bytes" to { input -> permit("image.bytes"); imageBytes(input) }),
+			bytesInput = mapOf("image.add.bytes" to { input, bytes -> permit("image.add.bytes"); imageAdd(input, bytes) }),
 		)
+	}
+
+	/** Refuses an operation the manifest does not ask for, as Hammer does and the fake host does not. */
+	private fun permit(name: String) {
+		if (name !in permitted) throw OperationException("Forbidden", "The manifest does not ask for $name")
 	}
 
 	private fun obj(block: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit) = buildJsonObject(block)
