@@ -2,7 +2,6 @@ import hammer.ActionDriver
 import hammer.FakeHammerHost
 import hammer.OperationException
 import hammer.host
-import java.util.Base64
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -40,6 +39,7 @@ class EncyclopediaImportTest {
 	private val projects = mutableMapOf<String, Project>()
 	private val imageReads = mutableListOf<Int>()
 	private val refuse = mutableSetOf<String>()
+	private val offered = mutableListOf("image.bytes", "image.add.bytes")
 	private val refuseExtensions = mutableSetOf<String>()
 
 	private fun project(name: String) = projects.getOrPut(name) { Project() }
@@ -63,10 +63,12 @@ class EncyclopediaImportTest {
 				"entry.list" to ::entryList,
 				"entry.read" to ::entryRead,
 				"entry.create" to ::entryCreate,
-				"image.get" to ::imageGet,
-				"image.add" to ::imageAdd,
+				"image.list" to ::imageList,
 				"entry.images.add" to ::imagesAdd,
+				"ops.list" to { _ -> obj { put("operations", JsonArray(offered.map(::operation))) } },
 			),
+			bytesOutput = mapOf("image.bytes" to ::imageBytes),
+			bytesInput = mapOf("image.add.bytes" to ::imageAdd),
 		)
 	}
 
@@ -111,23 +113,35 @@ class EncyclopediaImportTest {
 		return entryJson(entry)
 	}
 
-	private fun imageGet(input: JsonObject): JsonElement {
-		imageReads += input.num("id")
-		val image = projectOf(input).images[input.num("id")] ?: throw OperationException("NotFound", "No image")
-		return obj {
-			put("id", image.id)
-			put("name", image.name)
-			put("extension", image.extension)
-			put("content", Base64.getEncoder().encodeToString(image.bytes))
-		}
+	private fun operation(name: String) = obj {
+		put("name", name)
+		put("description", "")
+		put("access", "read")
+		put("scope", "content")
+		put("input", obj {})
+		put("output", obj {})
 	}
 
-	private fun imageAdd(input: JsonObject): JsonElement {
+	private fun imageJson(image: Image) = obj {
+		put("id", image.id)
+		put("name", image.name)
+		put("extension", image.extension)
+		put("inUse", true)
+	}
+
+	private fun imageList(input: JsonObject): JsonElement = obj { put("images", JsonArray(projectOf(input).images.values.map(::imageJson))) }
+
+	private fun imageBytes(input: JsonObject): ByteArray {
+		imageReads += input.num("id")
+		return projectOf(input).images[input.num("id")]?.bytes ?: throw OperationException("NotFound", "No image")
+	}
+
+	private fun imageAdd(input: JsonObject, bytes: ByteArray): JsonElement {
 		if (input.str("extension") in refuseExtensions) throw OperationException("InvalidInput", "Not a ${input.str("extension")}")
 		val project = projectOf(input)
-		val image = Image(project.id(), input.str("name"), input.str("extension"), Base64.getDecoder().decode(input.str("content")))
+		val image = Image(project.id(), input.str("name"), input.str("extension"), bytes)
 		project.images[image.id] = image
-		return obj { put("id", image.id); put("name", image.name); put("extension", image.extension) }
+		return imageJson(image)
 	}
 
 	private fun imagesAdd(input: JsonObject): JsonElement {
@@ -336,23 +350,40 @@ class EncyclopediaImportTest {
 	}
 
 	@Test
-	fun `an image named like the reply's content key still copies`() {
-		project("Book One").images[1] = Image(1, "content", "png", byteArrayOf(7, 8, 9))
+	fun `a Hammer without the raw-byte operations is told so before anything is copied`() {
+		val started = driver().open().press("preview")
+		for (missing in offered.toList()) {
+			offered -= missing
+			val driver = driver().open()
+			assertTrue(driver.ended)
+			assertEquals(listOf("Encyclopedia Import needs Hammer 4.1 or later"), driver.messages)
+			offered += missing
+		}
+		// A run kept from before goes no further either.
+		offered.clear()
+		started.press("copy")
+		assertEquals(listOf("Encyclopedia Import needs Hammer 4.1 or later"), started.messages)
+		assertEquals(1, project("Book Two").entries.size)
+	}
+
+	@Test
+	fun `an image's bytes are copied as they are, zeros included`() {
+		project("Book One").images[1] = Image(1, "content", "png", byteArrayOf(0, -1, 0, 9))
 		driver().open().fill("type", "person").press("preview").press("copy")
 		val book = project("Book Two")
 		val alice = book.entries.first { it.name == "Alice" }
-		assertEquals(byteArrayOf(7, 8, 9).toList(), book.images.getValue(alice.images.first()).bytes.toList())
+		assertEquals(byteArrayOf(0, -1, 0, 9).toList(), book.images.getValue(alice.images.first()).bytes.toList())
 		assertEquals("content", book.images.getValue(alice.images.first()).name)
 	}
 
 	@Test
-	fun `an image that failed is not fetched again in a later batch`() {
+	fun `an image is fetched once in a run, and one that is gone never`() {
 		batchEntries = 1
 		// Image 9 is gone: Wonderland names it in its text, and the Cat, a batch later, shows it.
 		project("Book One").entries.first { it.name == "Cheshire Cat" }.images += 9
 		val driver = driver().open().press("preview").press("copy").press("continue").press("continue")
 		assertTrue(driver.markdown.startsWith("Copied 3 entries"), driver.markdown)
-		assertEquals(1, imageReads.count { it == 9 })
+		assertEquals(0, imageReads.count { it == 9 })
 		assertEquals(1, imageReads.count { it == 3 })
 	}
 
