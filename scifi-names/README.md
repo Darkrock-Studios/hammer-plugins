@@ -16,11 +16,11 @@ of entry:
 
 Each asks for a kind or style and how many (1 to 20, 8 by default). Characters and things also have
 **Long form**, on by default: a fuller name, such as an alien's two names or a ship's name after its
-prefix. Hammer keeps these for the next run while the project is open. The page lists the names
-with a button for each; pressing one adds it to the encyclopedia, and the list comes back with that
-name marked as added. The options are under the list: changing one makes a new list, and More names
-makes another, taking a new How many. Before Hammer 4.1, More names is what takes every change. A style with few words may give fewer names than
-asked for.
+prefix. Hammer keeps these for the next run while the project is open. The page lists the names with a
+button for each; pressing one adds it to the encyclopedia, and the list comes back with that name
+marked as added. The options are under the list: changing any but How many makes a new list, and More
+names makes another, taking a new How many. Before Hammer 4.1, More names is what takes every change. A
+style with few words may give fewer names than asked for.
 
 ## How names are made
 

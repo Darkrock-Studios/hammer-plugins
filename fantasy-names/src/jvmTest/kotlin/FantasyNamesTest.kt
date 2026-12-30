@@ -206,4 +206,15 @@ class FantasyNamesTest {
 		assertEquals(MAX_NAMES, pressed("more", "count" to JsonPrimitive(99_999_999_999)).names().options.count)
 		assertEquals(2, pressed("more", "count" to JsonPrimitive("many")).names().options.count)
 	}
+
+	@Test
+	fun `a count out of range stops more names, but not adding a name`() {
+		val driver = driver().open().fill("count", 2).run()
+		val state = driver.state<NamesState>()!!
+		driver.fill("count", MAX_NAMES + 1).press("more")
+		assertEquals(setOf("count"), driver.errors.keys)
+		driver.press("add:1")
+		assertTrue(driver.errors.isEmpty())
+		assertEquals(generate(state.seed, state.options)[1], created.single()["name"]!!.jsonPrimitive.content)
+	}
 }

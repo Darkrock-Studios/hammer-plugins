@@ -197,7 +197,8 @@ private fun ActionRequest.options(last: NamesInput): NamesInput {
 /** The page listing a [kind]'s [names] from [state], those added marked, with a button to add each of the rest, and [options] in its fields. */
 fun page(state: NamesState, kind: String, names: List<String>, options: NamesInput = state.options, message: String? = null): ActionReply {
 	val list = names.withIndex().joinToString("\n") { (i, name) -> if (state.isAdded(i)) "- $name (added)" else "- $name" }
-	val buttons = names.withIndex().filterNot { state.isAdded(it.index) }.map { (i, name) -> Button("add:$i", name, inline = true) }
+	// Adding a name takes nothing from the fields, so what is in them does not stop it.
+	val buttons = names.withIndex().filterNot { state.isAdded(it.index) }.map { (i, name) -> Button("add:$i", name, inline = true, validate = false) }
 	return ActionReply(
 		Page(
 			markdown = "Press a name to add it to the encyclopedia as a ${KINDS.getValue(kind).name.lowercase()}.\n\n$list\n",

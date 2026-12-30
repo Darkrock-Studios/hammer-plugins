@@ -16,10 +16,10 @@ Generate real-world names, on Project Home or an encyclopedia entry, asks for:
 - **How many:** 1 to 20, 8 by default.
 - **With surnames:** on by default.
 
-Hammer keeps these for the next run while the project is open. The page lists the names with a
-button for each; pressing one adds it to the encyclopedia as a person, and the list comes back with
-that name marked as added. The options are under the list: changing one makes a new list, and More names
-makes another, taking a new How many. Before Hammer 4.1, More names is what takes every change.
+Hammer keeps these for the next run while the project is open. The page lists the names with a button
+for each; pressing one adds it to the encyclopedia as a person, and the list comes back with that name
+marked as added. The options are under the list: changing any but How many makes a new list, and More
+names makes another, taking a new How many. Before Hammer 4.1, More names is what takes every change.
 
 A decade uses the culture's list for the nearest decade within 30 years that has one, and its list of
 all years otherwise. Names are written in the culture's order: Chinese, Hungarian, Japanese, and
