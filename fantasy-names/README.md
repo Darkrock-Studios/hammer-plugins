@@ -16,8 +16,10 @@ Generate fantasy names, on Project Home or an encyclopedia entry, asks for:
 
 Hammer keeps these for the next run while the project is open. The page lists the names with a
 button for each; pressing one adds it to the encyclopedia as a person, and the list comes back with
-that name marked as added. More names makes a new list. No name it makes up is one of the style's real
-names or one of today's common American given names, and no part of a name comes up twice in a list.
+that name marked as added. The options are under the list: changing one makes a new list, and More names
+makes another, taking a new How many. Before Hammer 4.1, More names is what takes every change. No name
+it makes up is one of the style's real names or one of today's common American given names, and no part
+of a name comes up twice in a list.
 
 ## How names are made
 
@@ -31,7 +33,7 @@ name follows `format-feminine.txt` or `format-masculine.txt`, or `format.txt` fo
 `{given} ap {masculine}` or `{given} of {places}`: `{given}` is a name of the kind asked for, and any
 other part a name like those of the list of that name. `resources/styles/everyday.txt` holds today's
 names, in lower case, which are never made up. Adding a style is a folder and an option in the
-manifest's `style` field.
+manifest's `style` field and in `STYLES`.
 
 ## Development
 
@@ -39,6 +41,8 @@ Written in Kotlin. It asks for `entry.create` and nothing else.
 
 - **Pages and buttons:** an inline button per name; pressing one adds the entry and replies with the
   list again, that name marked and its button gone. More names is a footer button.
+- **Options:** the page repeats the manifest's fields, its choices and toggle with `on_change`; a test
+  checks that they match.
 - **State:** the page's `state` holds the list's seed, its options, and which names were added, so
   each call rebuilds the same names.
 - **Errors:** a name the encyclopedia refuses replies with a page-level error, leaving the list as it

@@ -11,6 +11,7 @@ import hammer.OperationException
 import hammer.callJson
 import hammer.callJsonText
 import hammer.input
+import hammer.markdownText
 import hammer.ops.EntryKind
 import hammer.ops.EntrySummary
 import hammer.ops.Hammer
@@ -400,12 +401,4 @@ private fun count(n: Int, one: String, many: String) = "$n ${if (n == 1) one els
 private fun nameList(entries: List<EntrySummary>): String = buildString {
 	append(entries.take(MAX_LISTED).joinToString(", ") { markdownText(it.name) })
 	if (entries.size > MAX_LISTED) append(", and ${entries.size - MAX_LISTED} more")
-}
-
-/** [text] as it should read, with the characters that would format it escaped. */
-private fun markdownText(text: String): String = buildString {
-	for (c in text) {
-		if (c in "\\*_`[]<>#|~=") append('\\')
-		append(c)
-	}
 }

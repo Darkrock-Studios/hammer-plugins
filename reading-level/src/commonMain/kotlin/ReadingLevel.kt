@@ -8,6 +8,7 @@ import hammer.ActionReply.Field
 import hammer.ActionReply.Page
 import hammer.ActionRequest
 import hammer.input
+import hammer.markdownText
 import hammer.ops.Hammer
 import hammer.ops.SceneKind
 import hammer.ops.SceneNode
@@ -62,14 +63,6 @@ fun thousands(value: Long): String {
 }
 
 private fun percent(part: Long, whole: Long): String = "${if (whole > 0) roundHalfUp(part * 100.0 / whole) else 0}%"
-
-/** [text] as it should read, with the characters that would format it, or end a table cell, escaped. */
-private fun markdownText(text: String): String = buildString {
-	for (c in text) {
-		if (c in "\\*_`[]<>#|~=") append('\\')
-		append(c)
-	}
-}
 
 /** A table, its columns aligned by [align]: a character each, '<' left and '>' right. */
 private fun StringBuilder.table(header: List<String>, align: String, rows: List<List<String>>) {

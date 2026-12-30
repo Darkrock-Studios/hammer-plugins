@@ -18,7 +18,26 @@ key = "to"
 type = "choice"
 label = "Write the answers to"
 default = "new"
+# From Hammer 4.1 this swaps the name for a picker; before it, Run leads to a page with the picker.
+on_change = true
 options = [
 	{ value = "new", label = "A new entry" },
 	{ value = "existing", label = "An existing entry" },
+]
+
+# Not required, since Hammer would then insist on it for an existing entry too.
+[[actions.field]]
+key = "name"
+type = "text"
+label = "Name"
+
+[[actions.field]]
+key = "set"
+type = "choice"
+label = "Interview"
+default = "quick"
+options = [
+	{ value = "quick", label = "Quick (12 questions)" },
+	{ value = "full", label = "Full (33 questions)" },
+	{ value = "proust", label = "Proust questionnaire (31 questions)" },
 ]

@@ -5,9 +5,9 @@ encyclopedia entry for them, or adds them to one they already have.
 
 ## Using it
 
-Interview a character, on Project Home, asks whether the answers go to a new entry or an existing one.
-It then asks who the character is, by a name for a new entry or by picking an existing one from the
-encyclopedia's people, and for an interview:
+Interview a character, on Project Home, asks whether the answers go to a new entry or an existing one,
+who the character is, by a name for a new entry or by picking an existing one from the encyclopedia's
+people, and for an interview:
 
 - **Quick:** 12 questions.
 - **Full:** 33 questions.
@@ -31,9 +31,11 @@ answers go, keeps the answers.
 Written in Kotlin. It asks for `entry.create`, and for `entry.read` and `entry.update` to add to an
 existing entry.
 
-- **First page:** where the answers go is the manifest's only field. Fields cannot show or hide others,
-  so the name or the picker is on the next page. It is the manifest's because Hammer keeps no run when
-  that page is closed untouched, but would keep one for a page the plugin replied with.
+- **First page:** where the answers go has `on_change`, so picking an existing entry swaps the name for
+  the picker. Before Hammer 4.1, which ignores `on_change`, the name or picker the page lacks is on a page
+  after it. The first page is the manifest's because Hammer keeps no run when that page is closed
+  untouched, but would keep one for a page the plugin replied with. Its name and picker are not
+  `required`, since Hammer would insist on the one showing whatever was picked; the plugin checks them.
 - **Picking an entry:** an `entity` field with `kinds = ["entry"]` and `entry_types = ["person"]`.
 - **Adding to an entry:** `entry.update` replaces the whole text, so the entry is read again just before
   it. A code fence the entry leaves open is closed first. An edit of the entry left open in Hammer does

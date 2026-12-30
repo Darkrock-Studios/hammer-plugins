@@ -8,9 +8,10 @@
 // feminine-1950, and optionally surnames, or surnames-feminine and surnames-masculine where they
 // differ. A name is picked as often as it is common. A full name is "{given} {surname}" unless the
 // format list's line says otherwise, such as "{surname} {given}". Adding a culture is a file and an
-// option in the manifest's culture field.
+// option in the manifest's culture field and in CULTURES.
 import hammer.ActionReply
 import hammer.ActionReply.Button
+import hammer.ActionReply.Field
 import hammer.ActionReply.Page
 import hammer.ActionRequest
 import hammer.OperationException
@@ -22,7 +23,9 @@ import hammer.state
 import hammer.stateOf
 import kotlin.random.Random
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.put
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.longOrNull
 
 const val MAX_NAMES = 20
 
@@ -201,13 +204,108 @@ class NamesState(val seed: Long, val options: NamesInput, val added: Int = 0) {
 	fun isAdded(index: Int) = added and (1 shl index) != 0
 }
 
-/** The page listing [names] from [state], those added marked, with a button to add each of the rest. */
-fun page(state: NamesState, names: List<String> = generate(state.seed, state.options), message: String? = null): ActionReply {
+private val CULTURES = listOf(
+	Field.Option("american", "American"),
+	Field.Option("argentine", "Argentine"),
+	Field.Option("australian", "Australian"),
+	Field.Option("austrian", "Austrian"),
+	Field.Option("belgian", "Belgian"),
+	Field.Option("brazilian", "Brazilian"),
+	Field.Option("canadian", "Canadian"),
+	Field.Option("chinese", "Chinese"),
+	Field.Option("czech", "Czech"),
+	Field.Option("danish", "Danish"),
+	Field.Option("dutch", "Dutch"),
+	Field.Option("egyptian", "Egyptian"),
+	Field.Option("english", "English"),
+	Field.Option("filipino", "Filipino"),
+	Field.Option("finnish", "Finnish"),
+	Field.Option("french", "French"),
+	Field.Option("german", "German"),
+	Field.Option("greek", "Greek"),
+	Field.Option("hungarian", "Hungarian"),
+	Field.Option("indian", "Indian"),
+	Field.Option("iranian", "Iranian"),
+	Field.Option("irish", "Irish"),
+	Field.Option("israeli", "Israeli"),
+	Field.Option("italian", "Italian"),
+	Field.Option("japanese", "Japanese"),
+	Field.Option("korean", "Korean"),
+	Field.Option("levantine", "Levantine"),
+	Field.Option("maghrebi", "Maghrebi"),
+	Field.Option("mexican", "Mexican"),
+	Field.Option("new_zealander", "New Zealander"),
+	Field.Option("nigerian", "Nigerian"),
+	Field.Option("norwegian", "Norwegian"),
+	Field.Option("polish", "Polish"),
+	Field.Option("quebecois", "Québécois"),
+	Field.Option("russian", "Russian"),
+	Field.Option("scottish", "Scottish"),
+	Field.Option("slovenian", "Slovenian"),
+	Field.Option("spanish", "Spanish"),
+	Field.Option("swedish", "Swedish"),
+	Field.Option("swiss", "Swiss"),
+	Field.Option("turkish", "Turkish"),
+	Field.Option("ukrainian", "Ukrainian"),
+)
+
+private val ERAS = listOf(Field.Option("any", "Any time")) + (1880..2020 step 10).map { Field.Option("$it", "${it}s") }
+
+private val GENDERS = listOf(
+	Field.Option("any", "Any"),
+	Field.Option("feminine", "Feminine"),
+	Field.Option("masculine", "Masculine"),
+)
+
+private val RARITIES = listOf(
+	Field.Option("common", "Common"),
+	Field.Option("typical", "Realistic mix"),
+	Field.Option("rare", "Rare"),
+)
+
+/**
+ * The manifest's fields, starting with [options]. Changing a choice or the toggle makes a new list at once
+ * from Hammer 4.1, and before it, or for the count, More names does.
+ */
+private fun fields(options: NamesInput) = listOf(
+	Field.choice("culture", "Culture", CULTURES, default = options.culture, onChange = true),
+	Field.choice("era", "Born in", ERAS, default = options.era, onChange = true),
+	Field.choice("gender", "Given names", GENDERS, default = options.gender, onChange = true),
+	Field.choice("rarity", "Names", RARITIES, default = options.rarity, onChange = true),
+	Field.int("count", "How many", default = options.count, min = 1, max = MAX_NAMES),
+	Field.bool("surnames", "With surnames", default = options.surnames, onChange = true),
+)
+
+/**
+ * The options in the page's fields, each as [last] has it when the page lacks it, as one from an earlier
+ * version does. A change call comes before Hammer checks the count.
+ */
+private fun ActionRequest.options(last: NamesInput): NamesInput {
+	fun value(key: String) = input[key] as? JsonPrimitive
+	fun text(key: String) = value(key)?.takeIf { it.isString }?.content
+	return NamesInput(
+		culture = text("culture") ?: last.culture,
+		era = text("era") ?: last.era,
+		gender = text("gender") ?: last.gender,
+		rarity = text("rarity") ?: last.rarity,
+		count = value("count")?.takeUnless { it.isString }?.longOrNull?.coerceIn(1, MAX_NAMES.toLong())?.toInt() ?: last.count,
+		surnames = value("surnames")?.booleanOrNull ?: last.surnames,
+	)
+}
+
+/** The page listing [names] from [state], those added marked, with a button to add each of the rest, and [options] in its fields. */
+fun page(
+	state: NamesState,
+	names: List<String> = generate(state.seed, state.options),
+	options: NamesInput = state.options,
+	message: String? = null,
+): ActionReply {
 	val list = names.withIndex().joinToString("\n") { (i, name) -> if (state.isAdded(i)) "- $name (added)" else "- $name" }
 	val buttons = names.withIndex().filterNot { state.isAdded(it.index) }.map { (i, name) -> Button("add:$i", name, inline = true) }
 	return ActionReply(
 		Page(
 			markdown = "Press a name to add it to the encyclopedia as a person.\n\n$list\n",
+			fields = fields(options),
 			buttons = buttons + Button("more", "More names"),
 			state = stateOf(state),
 		),
@@ -216,17 +314,18 @@ fun page(state: NamesState, names: List<String> = generate(state.seed, state.opt
 }
 
 fun names(request: ActionRequest): ActionReply {
-	val button = request.button ?: return page(NamesState(Random.nextLong(), request.input()))
-	// Only the manifest's page has the options, which Hammer remembers for running the action again.
+	val button = request.button
+	if (button == null && request.changed == null) return page(NamesState(Random.nextLong(), request.input()))
 	val state = request.state<NamesState>() ?: return ActionReply.message("That list of names is out of date; run the action again")
-	// A button's id is "add:<index>", or "more".
-	if (!button.startsWith("add:")) return page(NamesState(Random.nextLong(), state.options))
+	val options = request.options(state.options)
+	// A button's id is "add:<index>", or "more"; a field changed has none.
+	if (button?.startsWith("add:") != true) return page(NamesState(Random.nextLong(), options))
 	val names = generate(state.seed, state.options)
 	val index = button.removePrefix("add:").toIntOrNull()?.takeIf { it in names.indices } ?: error("That name is no longer in the list")
 	val name = names[index]
 	return try {
 		Hammer.entry.create(request.project, name, EntryKind.Person, text = "")
-		page(NamesState(state.seed, state.options, state.added or (1 shl index)), names, "Added $name to the encyclopedia")
+		page(NamesState(state.seed, state.options, state.added or (1 shl index)), names, options, "Added $name to the encyclopedia")
 	} catch (e: OperationException) {
 		ActionReply(errors = mapOf("" to e.message.orEmpty()))
 	}

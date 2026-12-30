@@ -62,13 +62,20 @@ class CharacterInterviewTest {
 	private fun driver(project: String = "Storm") = ActionDriver("interview", ::interview, project)
 
 	/** The interview started for Mara with the quick set, on its first page of questions. */
-	private fun mara(project: String = "Storm") = driver(project).open().run().fill("name", "Mara").press("next")
+	private fun mara(project: String = "Storm") = driver(project).open().fill("name", "Mara").run()
 
-	/** An interview for an existing entry, on the page picking it. */
-	private fun existing(project: String = "Storm") = driver(project).open().fill("to", "existing").run()
+	/** An interview for an existing entry, on the first page, which picks it. */
+	private fun existing(project: String = "Storm") = driver(project).open().fill("to", "existing")
+
+	/** The first page's input as Hammer before 4.1 sends it, with no call when the destination changes. */
+	private fun unswapped(to: String, name: String = "") = buildJsonObject {
+		put("to", to)
+		put("name", name)
+		put("set", "quick")
+	}
 
 	/** The quick interview started for the entry [id], on its first page of questions. */
-	private fun interviewing(id: Int, project: String = "Storm") = existing(project).fill("entry", EntityRef("entry", id)).press("next")
+	private fun interviewing(id: Int, project: String = "Storm") = existing(project).fill("entry", EntityRef("entry", id)).run()
 
 	/** Goes from the first page of the quick interview's questions to its review. */
 	private fun ActionDriver.review() = press("next").press("next").press("next").press("next")
@@ -93,45 +100,71 @@ class CharacterInterviewTest {
 	}
 
 	@Test
-	fun `the manifest's first page asks only where the answers go, and back shows it again`() {
+	fun `the first page asks where the answers go, who for, and which interview, and back shows it again`() {
 		val driver = driver().open()
-		fun fields() = driver.page!!.fields.map { field -> Triple(field.key, field.label, field.options.map { it.value to it.label }) }
+		fun fields() = driver.page!!.fields.map { field -> listOf(field.key, field.label, field.required, field.onChange, field.options.map { it.value to it.label }) }
 		val manifest = fields()
 		assertTrue(driver.requests.isEmpty())
-		assertEquals(listOf("to"), manifest.map { it.first })
-		assertEquals(listOf("new", "existing"), manifest.single().third.map { it.first })
-		assertEquals("new", driver.value("to"))
+		assertEquals(listOf("to", "name", "set"), manifest.map { it.first() })
+		assertEquals(listOf("new", "existing"), driver.page!!.fields[0].options.map { it.value })
+		assertEquals(
+			listOf("quick" to "Quick (12 questions)", "full" to "Full (33 questions)", "proust" to "Proust questionnaire (31 questions)"),
+			driver.page!!.fields[2].options.map { it.value to it.label },
+		)
+		assertEquals(listOf("new", "", "quick"), listOf("to", "name", "set").map { driver.value(it) })
 
-		driver.fill("to", "existing").run().press("back")
+		driver.fill("name", "Mara").run().press("back")
 		assertEquals(manifest, fields())
-		assertEquals("existing", driver.value("to"))
+		assertEquals(listOf("new", "Mara", "quick"), listOf("to", "name", "set").map { driver.value(it) })
 		assertEquals(listOf("next"), driver.page!!.buttons.map { it.id })
 	}
 
 	@Test
-	fun `a new entry is named, and an existing one is picked from the people in the encyclopedia`() {
-		val sets = listOf(
-			"quick" to "Quick (12 questions)", "full" to "Full (33 questions)", "proust" to "Proust questionnaire (31 questions)",
-		)
-		val new = driver().open().run().page!!
-		assertEquals(listOf("name", "set"), new.fields.map { it.key })
-		assertTrue(new.fields[0].required)
-		assertEquals(TextFormat.Plain, new.fields[0].format)
-
-		val existing = existing().page!!
-		assertEquals(listOf("entry", "set"), existing.fields.map { it.key })
-		val picker = existing.fields[0]
+	fun `changing where the answers go swaps the name for a picker of people, keeping both and the interview`() {
+		val driver = driver().open().fill("name", "bad~name").fill("set", "full").fill("to", "existing")
+		assertEquals(listOf("to", "entry", "set"), driver.page!!.fields.map { it.key })
+		assertEquals(listOf("existing", "full"), listOf("to", "set").map { driver.value(it) })
+		// Hammer's own Run stays on the page.
+		assertTrue(driver.page!!.buttons.isEmpty())
+		val picker = driver.page!!.fields[1]
 		assertEquals("entity", picker.type)
-		assertTrue(picker.required)
 		assertEquals(listOf("entry"), picker.kinds)
 		assertEquals(listOf("person"), picker.entryTypes)
 		assertFalse(picker.multiple)
 
-		for (page in listOf(new, existing)) {
-			assertEquals(sets, page.fields[1].options.map { it.value to it.label })
-			assertEquals("quick", page.fields[1].initial())
-			assertEquals(listOf("back" to false, "next" to true), page.buttons.map { it.id to it.validate })
+		driver.fill("entry", EntityRef("entry", 4)).fill("to", "new")
+		assertEquals(listOf("new", "bad~name", "full"), listOf("to", "name", "set").map { driver.value(it) })
+		driver.fill("to", "existing").run()
+		assertEquals("Tomas: The basics (1 of 8)", driver.title)
+	}
+
+	@Test
+	fun `without a change call, the page after the first has the name or the picker it lacked`() {
+		val first = interview(ActionRequest("interview", "Storm", input = unswapped("existing", "Mara")))
+		val picking = first.page!!
+		assertEquals(listOf("entry", "set"), picking.fields.map { it.key })
+		assertTrue(picking.fields[0].required)
+		assertEquals(listOf("back" to false, "next" to true), picking.buttons.map { it.id to it.validate })
+		val pick = buildJsonObject {
+			putJsonObject("entry") { put("kind", "entry"); put("id", 4) }
+			put("set", "quick")
 		}
+		val questions = next(picking.state, pick).page!!
+		assertEquals("Tomas: Who they are (1 of 4)", questions.title)
+
+		// Back on the first page, which now has the picker, changing to a new entry leads to the name.
+		val back = interview(ActionRequest("interview", "Storm", button = "back", state = questions.state)).page!!
+		assertEquals(listOf("to", "entry", "set"), back.fields.map { it.key })
+		val naming = next(back.state, JsonObject(pick + ("to" to JsonPrimitive("new")))).page!!
+		assertEquals(listOf("name" to "Mara", "set" to "quick"), naming.fields.map { it.key to it.initial() })
+		assertEquals("Mara: Who they are (1 of 4)", next(naming.state, unswapped("new", "Mara")).page!!.title)
+	}
+
+	@Test
+	fun `a run kept on the first page of version 1_0_0 goes on to the character`() {
+		val state = Json.parseToJsonElement("""{"name":"Mara","set":"full","step":0}""")
+		val page = next(state, buildJsonObject { put("to", "new") }).page!!
+		assertEquals(listOf("name" to "Mara", "set" to "full"), page.fields.map { it.key to it.initial() })
 	}
 
 	@Test
@@ -197,11 +230,9 @@ class CharacterInterviewTest {
 		driver.press("back")
 		val first = driver.page!!
 		assertNull(first.title)
-		assertEquals(listOf("name", "set"), first.fields.map { it.key })
-		assertEquals(listOf("Mara", "quick"), first.fields.map { it.initial() })
-		assertTrue(first.fields[0].required)
-		assertEquals(listOf("back", "next"), first.buttons.map { it.id })
-		assertEquals(1, driver.state<Interview>()!!.step)
+		assertEquals(listOf("to" to "new", "name" to "Mara", "set" to "quick"), first.fields.map { it.key to it.initial() })
+		assertEquals(listOf("next"), first.buttons.map { it.id })
+		assertEquals(0, driver.state<Interview>()!!.step)
 
 		driver.fill("name", "Mara Vell").press("next")
 		assertEquals("Mara Vell: Who they are (1 of 4)", driver.title)
@@ -459,8 +490,8 @@ class CharacterInterviewTest {
 	fun `a picked entry that cannot be read says why on the page it was picked on`() {
 		val driver = interviewing(99)
 		assertEquals(mapOf("entry" to "No such entry"), driver.errors)
-		assertEquals(listOf("entry", "set"), driver.page!!.fields.map { it.key })
-		driver.fill("entry", EntityRef("entry", 4)).press("next")
+		assertEquals(listOf("to", "entry", "set"), driver.page!!.fields.map { it.key })
+		driver.fill("entry", EntityRef("entry", 4)).run()
 		assertEquals("Tomas: Who they are (1 of 4)", driver.title)
 	}
 
@@ -490,17 +521,17 @@ class CharacterInterviewTest {
 
 	@Test
 	fun `going back and changing where the answers go keeps the name, the pick, and the answers`() {
-		val driver = mara().fill("q2", "Mends nets.").press("back").press("back")
-		driver.fill("to", "existing").press("next").fill("entry", EntityRef("entry", 4)).press("next")
+		val driver = mara().fill("q2", "Mends nets.").press("back")
+		driver.fill("to", "existing").fill("entry", EntityRef("entry", 4)).press("next")
 		assertEquals("Tomas: Who they are (1 of 4)", driver.title)
 		assertEquals("Mends nets.", driver.value("q2"))
 
-		driver.press("back").fill("entry", EntityRef("entry", 5)).press("back").press("next")
+		driver.press("back").fill("entry", EntityRef("entry", 5)).fill("to", "new").fill("to", "existing")
 		assertEquals("""{"kind":"entry","id":5}""", driver.values.getValue("entry").toString())
 		driver.press("next")
 		assertEquals("Ines: Who they are (1 of 4)", driver.title)
 
-		driver.press("back").press("back").fill("to", "new").press("next")
+		driver.press("back").fill("to", "new")
 		assertEquals("Mara", driver.value("name"))
 		driver.press("next").review().press("write")
 		assertEquals("Mara", created.single()["name"]!!.jsonPrimitive.content)
@@ -508,20 +539,16 @@ class CharacterInterviewTest {
 	}
 
 	@Test
-	fun `back from the name keeps it, even one Hammer would refuse, and the interview picked`() {
-		val driver = driver().open().run().fill("name", "bad~name").fill("set", "full").press("back").press("next")
-		assertEquals(listOf("bad~name", "full"), listOf("name", "set").map { driver.value(it) })
-	}
-
-	@Test
 	fun `a name Hammer would refuse is pointed out on the page it was typed on`() {
-		val driver = driver().open().run().fill("name", "bad~name").press("next")
+		val driver = driver().open().run()
+		assertEquals(mapOf("name" to "Enter a name"), driver.errors)
+		driver.fill("name", "bad~name").run()
 		assertEquals(mapOf("name" to "A name cannot have ~"), driver.errors)
-		assertEquals(listOf("name", "set"), driver.page!!.fields.map { it.key })
+		assertEquals(listOf("to", "name", "set"), driver.page!!.fields.map { it.key })
 
-		driver.fill("name", "  Mara  ").press("next").press("back").fill("name", "Mara.").press("next")
+		driver.fill("name", "  Mara  ").run().press("back").fill("name", "Mara.").press("next")
 		assertEquals(mapOf("name" to "A name cannot end with a dot"), driver.errors)
-		assertEquals(1, driver.state<Interview>()!!.step)
+		assertEquals(0, driver.state<Interview>()!!.step)
 		driver.fill("name", "Mara").press("next")
 		assertEquals("Mara: Who they are (1 of 4)", driver.title)
 
@@ -553,6 +580,12 @@ class CharacterInterviewTest {
 		assertEquals("", created.single()["text"]!!.jsonPrimitive.content)
 	}
 
+	@Test
+	fun `a name with characters that would format it reads as it is on the review`() {
+		val state = stateOf(Interview("*Mara* <Vell>", "quick", questionSet("quick").pages.size + 1))
+		assertEquals("No question has an answer, so the entry for \\*Mara\\* \\<Vell\\> will have no text.", next(state).page!!.markdown)
+	}
+
 	private fun next(state: JsonElement?, input: JsonObject = JsonObject(emptyMap())) =
 		interview(ActionRequest("interview", "Storm", input = input, button = "next", state = state))
 
@@ -560,7 +593,7 @@ class CharacterInterviewTest {
 	fun `a state it cannot read starts again on the first page with what it can`() {
 		for (state in listOf(null, JsonPrimitive("nonsense"), buildJsonObject { put("name", 3) })) {
 			val reply = next(state)
-			assertEquals(listOf("to" to "new"), reply.page!!.fields.map { it.key to it.initial() }, "$state")
+			assertEquals(listOf("to" to "new", "name" to "", "set" to "quick"), reply.page!!.fields.map { it.key to it.initial() }, "$state")
 			assertEquals("This interview could not carry on from where it was left, so it starts again here", reply.message)
 		}
 
@@ -591,9 +624,9 @@ class CharacterInterviewTest {
 	fun `starting again keeps an entry that was picked`() {
 		val state = interviewing(4).page!!.state as JsonObject
 		val reply = next(JsonObject(state + ("step" to JsonPrimitive(42))))
-		assertEquals(listOf("to" to "existing"), reply.page!!.fields.map { it.key to it.initial() })
-		val character = next(reply.page!!.state, buildJsonObject { put("to", "existing") })
-		assertEquals("""{"kind":"entry","id":4}""", character.page!!.fields[0].default.toString())
+		assertEquals(listOf("to", "entry", "set"), reply.page!!.fields.map { it.key })
+		assertEquals("existing", reply.page!!.fields[0].initial())
+		assertEquals("""{"kind":"entry","id":4}""", reply.page!!.fields[1].default.toString())
 	}
 
 	@Test

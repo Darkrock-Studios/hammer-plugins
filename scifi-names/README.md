@@ -18,7 +18,8 @@ Each asks for a kind or style and how many (1 to 20, 8 by default). Characters a
 **Long form**, on by default: a fuller name, such as an alien's two names or a ship's name after its
 prefix. Hammer keeps these for the next run while the project is open. The page lists the names
 with a button for each; pressing one adds it to the encyclopedia, and the list comes back with that
-name marked as added. More names makes a new list. A style with few words may give fewer names than
+name marked as added. The options are under the list: changing one makes a new list, and More names
+makes another, taking a new How many. Before Hammer 4.1, More names is what takes every change. A style with few words may give fewer names than
 asked for.
 
 ## How names are made
@@ -34,14 +35,14 @@ without one a name is `{names}`. In a pattern:
 
 A list is the style's, or else the kind's, for all its styles. A style's `long.txt` holds the patterns
 of its long form, in which `*` is the name. Adding a style is a folder and an option in the manifest's
-`style` field for the action. No name in a list comes up twice, and none made up is in the list it
+`style` field for the action and in `STYLES`. No name in a list comes up twice, and none made up is in the list it
 sounds like.
 
 ## Development
 
 Written in Kotlin. It asks for `entry.create` and nothing else. The page works as the other name
 generators' do: an inline button per name, the page's `state` holding the list's seed, options, and
-which names were added, and a page-level error when the encyclopedia refuses a name.
+which names were added, the manifest's fields again under the list, and a page-level error when the encyclopedia refuses a name.
 
 `worlds/names.txt` holds the names of stars and moons, which `tools/build.py` fetches: the stars' from
 the International Astronomical Union's Catalog of Star Names, and the moons' from Wikidata. The other
