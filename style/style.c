@@ -904,15 +904,6 @@ static void put_scene_summary(HammerBuffer *out, const Counts *counts, int32_t a
   say(out, ui->scene_dialogue, dialogue);
 }
 
-// [text] as it should read, with the characters that would format it escaped.
-static void put_markdown_text(HammerBuffer *out, const char *text, uint64_t length) {
-  for (uint64_t i = 0; i < length; i++) {
-    char c = text[i];
-    if (c == '\\' || c == '*' || c == '_' || c == '`' || c == '[' || c == ']' || c == '<' || c == '>') hammer_put_char(out, '\\');
-    hammer_put_char(out, c);
-  }
-}
-
 // The whole story's figures, a markdown list item each.
 static void put_story_summary(HammerBuffer *out, const Counts *counts, int32_t adverbs, int32_t filters) {
   Figures figures = figures_of(counts, adverbs, filters);
@@ -1289,7 +1280,7 @@ int32_t EXTISM_EXPORTED_FUNCTION(action) {
     if (!settings.scenes) continue;
     char *name = hammer_must_alloc(scenes[i].name_length);
     hammer_put_text(text, "### ");
-    put_markdown_text(text, name, hammer_json_unescape(scenes[i].name, scenes[i].name_length, name));
+    hammer_put_markdown_text(text, name, hammer_json_unescape(scenes[i].name, scenes[i].name_length, name));
     hammer_put_char(text, '\n');
     put_scene_summary(text, &counts, map_total(&scene_adverbs), map_total(&scene_filters));
     const Slot *top[SCENE_REPEATS_SHOWN];

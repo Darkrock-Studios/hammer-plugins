@@ -11,6 +11,7 @@
 //! resources/words/NOTICE.txt).
 
 use hammer::diagnose::{Diagnostic, Fix, Reply, Request};
+use hammer::markdown_text;
 use hammer::ops::{self, SceneKind, SceneNode};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
@@ -367,18 +368,6 @@ impl Seen {
             self.scenes.push(scene);
         }
     }
-}
-
-/// `text` as it should read, with the characters that would format it escaped.
-fn markdown_text(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        if matches!(c, '\\' | '*' | '_' | '`' | '[' | ']' | '<' | '>' | '#') {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out
 }
 
 /// The first few scenes by name, and how many more.

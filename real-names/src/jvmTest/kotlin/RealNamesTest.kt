@@ -1,4 +1,6 @@
 import hammer.ActionDriver
+import kotlinx.serialization.json.decodeFromJsonElement
+import hammer.ActionReply
 import hammer.ActionRequest
 import hammer.FakeHammerHost
 import hammer.OperationException
@@ -203,5 +205,70 @@ class RealNamesTest {
 		assertTrue(created.isEmpty())
 		val state = stateOf(NamesState(42, NamesInput(count = 2)))
 		assertFailsWith<IllegalStateException> { names(ActionRequest("names", "Storm", button = "add:2", state = state)) }
+	}
+
+	/** What the manifest and a page say of a field, but for its default and whether changing it calls the action. */
+	private fun described(fields: List<ActionReply.Field>) =
+		fields.map { field -> listOf(field.key, field.type, field.label, field.options.map { it.value to it.label }, field.min, field.max) }
+
+	@Test
+	fun `the page has the manifest's fields, filled in with the options`() {
+		val driver = driver().open()
+		val manifest = described(driver.page!!.fields)
+		driver.fill("culture", "japanese").fill("surnames", false).run()
+		assertEquals(manifest, described(driver.page!!.fields))
+		assertEquals(driver.page!!.fields.filter { it.type != "int" }, driver.page!!.fields.filter { it.onChange })
+		assertEquals(listOf("japanese", "false"), listOf("culture", "surnames").map { driver.values.getValue(it).jsonPrimitive.content })
+	}
+
+	@Test
+	fun `changing a choice or toggle makes a new list, and the count waits for more names`() {
+		val driver = driver().open().fill("culture", "japanese").fill("count", 4).run().press("add:0")
+		val before = driver.state<NamesState>()!!
+		driver.fill("count", 2)
+		assertEquals(before.seed, driver.state<NamesState>()!!.seed)
+		driver.fill("culture", "irish")
+		val after = driver.state<NamesState>()!!
+		assertEquals("culture", driver.requests.last().changed)
+		assertEquals(listOf("irish", 2, 0), listOf(after.options.culture, after.options.count, after.added))
+		driver.fill("surnames", false).fill("count", 3).press("more")
+		assertEquals(listOf("irish", 3, false), driver.state<NamesState>()!!.options.let { listOf(it.culture, it.count, it.surnames) })
+		assertEquals(4, driver.page!!.buttons.size)
+	}
+
+	/** The page after pressing [button] on a list of two names, with [input] in its fields, as Hammer 4.0 sends it without a change call. */
+	private fun pressed(button: String, vararg input: Pair<String, JsonPrimitive>) =
+		names(ActionRequest("names", "Storm", input = JsonObject(mapOf(*input)), button = button, state = stateOf(NamesState(42, NamesInput("japanese", count = 2))))).page!!
+
+	private fun ActionReply.Page.options() = fields.associate { it.key to it.default!!.jsonPrimitive.content }
+
+	private fun ActionReply.Page.names() = Json.decodeFromJsonElement<NamesState>(state!!)
+
+	@Test
+	fun `without a change call, more names takes the options, and adding a name keeps the list and them`() {
+		val edited = arrayOf("culture" to JsonPrimitive("irish"), "count" to JsonPrimitive(5))
+		assertEquals(listOf("irish", 5), pressed("more", *edited).names().options.let { listOf(it.culture, it.count) })
+		val added = pressed("add:1", *edited)
+		assertEquals(listOf(42L, "japanese", 2, 2), added.names().let { listOf(it.seed, it.options.culture, it.options.count, it.added) })
+		assertEquals(generate(42, NamesInput("japanese", count = 2))[1], created.single()["name"]!!.jsonPrimitive.content)
+		assertEquals(listOf("irish", "5"), listOf("culture", "count").map { added.options()[it] })
+	}
+
+	@Test
+	fun `a page without the fields, or with a count out of range, still makes names`() {
+		assertEquals(listOf("japanese", 2), pressed("more").names().options.let { listOf(it.culture, it.count) })
+		assertEquals(MAX_NAMES, pressed("more", "count" to JsonPrimitive(99_999_999_999)).names().options.count)
+		assertEquals(2, pressed("more", "count" to JsonPrimitive("many")).names().options.count)
+	}
+
+	@Test
+	fun `a count out of range stops more names, but not adding a name`() {
+		val driver = driver().open().fill("count", 2).run()
+		val state = driver.state<NamesState>()!!
+		driver.fill("count", MAX_NAMES + 1).press("more")
+		assertEquals(setOf("count"), driver.errors.keys)
+		driver.press("add:1")
+		assertTrue(driver.errors.isEmpty())
+		assertEquals(generate(state.seed, state.options)[1], created.single()["name"]!!.jsonPrimitive.content)
 	}
 }

@@ -11,6 +11,7 @@ import hammer.ActionRequest
 import hammer.EntityRef
 import hammer.OperationException
 import hammer.input
+import hammer.markdownText
 import hammer.ops.EntryKind
 import hammer.ops.Hammer
 import hammer.state
@@ -33,16 +34,19 @@ const val MAX_NAME = 64
 private const val NEW = "new"
 private const val EXISTING = "existing"
 
-// The steps of a run. A page of questions follows for each of the set's, then the review.
-private const val DESTINATION = 0
+// The steps of a run. A page of questions follows for each of the set's, then the review. The first page also
+// says who the character is; CHARACTER follows it only where Hammer, before 4.1, made no call when the
+// destination changed, so the page lacked the name or the picker.
+private const val FIRST = 0
 private const val CHARACTER = 1
 private const val FIRST_QUESTIONS = 2
 
 /**
- * A run of the interview. [step] is the page showing: where the answers go, then who the character is and
- * the set, then each page of the set's questions, and the review. [name] is a new entry's; when [existing],
+ * A run of the interview. [step] is the page showing: where the answers go, who the character is, and the
+ * set, then each page of the set's questions, and the review. [name] is a new entry's; when [existing],
  * the answers go to [entry], named [entryName], instead. Each keeps its own when the user switches, as each
- * set does its [answers], which are by `<set>/<question number>`.
+ * set does its [answers], which are by `<set>/<question number>`. [run] says the first page has Hammer's Run,
+ * as the manifest's page keeps it when a change replaces it, so it needs no Next.
  */
 @Serializable
 data class Interview(
@@ -53,34 +57,38 @@ data class Interview(
 	val existing: Boolean = false,
 	val entry: EntityRef? = null,
 	val entryName: String = "",
+	val run: Boolean = false,
 ) {
 	val character: String get() = if (existing) entryName else name
 
 	fun answer(question: Question): String? = answers["$set/${question.number}"]?.trim()?.ifEmpty { null }
 }
 
-/** The input of the page with the first step's choice. */
+/**
+ * The input of the first page, and of the one saying who the character is, which has no [to]: [name] for a
+ * new entry, null when the page lacks it, and [entry] for an existing one.
+ */
 @Serializable
-private class Destination(val to: String = NEW)
-
-/** The input of the page saying who the character is: [name] for a new entry, [entry] for an existing one. */
-@Serializable
-private class Character(val name: String = "", val entry: EntityRef? = null, val set: String? = null)
+private class Character(val to: String? = null, val name: String? = null, val entry: EntityRef? = null, val set: String? = null)
 
 private val QuestionSet.reviewStep get() = FIRST_QUESTIONS + pages.size
 
 fun interview(request: ActionRequest): ActionReply {
-	// No button: Run on the manifest's page, which is Next on the first page of a new run.
-	val button = request.button ?: "next"
-	val saved = (if (request.button == null) Interview("", DEFAULT_SET, DESTINATION) else request.state<Interview>())
+	// No button: Run on the manifest's page, which is Next there, or a change of the destination. That page has
+	// no state until a change replaces it.
+	val button = request.button ?: if (request.changed == null) "next" else "change"
+	val untouched = request.button == null && request.state == null
+	val saved = (if (untouched) Interview("", DEFAULT_SET, FIRST, run = request.changed != null) else request.state<Interview>())
 		?: return restart(recover(request.state))
 	if (saved.set !in SETS) return restart(saved.copy(set = DEFAULT_SET))
 	val review = questionSet(saved.set).reviewStep
-	if (saved.step !in DESTINATION..review) return restart(saved)
+	if (saved.step !in FIRST..review) return restart(saved)
 	val interview = saved.taking(request)
 	return when {
-		button == "back" -> show(interview.copy(step = maxOf(interview.step - 1, DESTINATION)))
-		button == "next" && interview.step == CHARACTER -> begin(request.project, interview)
+		button == "back" -> show(interview.copy(step = if (interview.step <= FIRST_QUESTIONS) FIRST else interview.step - 1))
+		button == "next" && interview.step == FIRST && (if (interview.existing) "entry" else "name") !in request.input ->
+			show(interview.copy(step = CHARACTER, run = false))
+		button == "next" && interview.step < FIRST_QUESTIONS -> begin(request.project, interview.copy(run = false))
 		button == "next" -> show(interview.copy(step = minOf(interview.step + 1, review)))
 		button == "write" && interview.step == review ->
 			if (interview.existing) append(request.project, interview) else create(request.project, interview)
@@ -90,17 +98,20 @@ fun interview(request: ActionRequest): ActionReply {
 
 /** [interview] back on the first page, saying that it could not carry on. */
 private fun restart(interview: Interview) = ActionReply(
-	destinationPage(interview.copy(step = DESTINATION)),
+	firstPage(interview.copy(step = FIRST, run = false)),
 	"This interview could not carry on from where it was left, so it starts again here",
 )
 
 /** This run with what [request] has for the page it is on. */
 private fun Interview.taking(request: ActionRequest): Interview = when (step) {
-	DESTINATION -> copy(existing = request.input<Destination>().to == EXISTING)
-	CHARACTER -> {
+	FIRST, CHARACTER -> {
 		val character = request.input<Character>()
-		val chosen = copy(set = character.set?.takeIf { it in SETS } ?: set)
-		if (existing) chosen.copy(entry = character.entry) else chosen.copy(name = character.name.trim())
+		copy(
+			existing = character.to?.let { it == EXISTING } ?: existing,
+			name = character.name?.trim() ?: name,
+			entry = if ("entry" in request.input) character.entry else entry,
+			set = character.set?.takeIf { it in SETS } ?: set,
+		)
 	}
 	else -> answering(request.input)
 }
@@ -172,7 +183,7 @@ private fun recover(state: JsonElement?): Interview {
 	return Interview(
 		text(fields?.get("name")).orEmpty().trim(),
 		text(fields?.get("set"))?.takeIf { it in SETS } ?: DEFAULT_SET,
-		DESTINATION,
+		FIRST,
 		answers.orEmpty().toMap(),
 	)
 }
@@ -181,7 +192,7 @@ private fun show(interview: Interview): ActionReply {
 	val set = questionSet(interview.set)
 	return ActionReply(
 		when (interview.step) {
-			DESTINATION -> destinationPage(interview)
+			FIRST -> firstPage(interview)
 			CHARACTER -> characterPage(interview)
 			set.reviewStep -> reviewPage(interview, set)
 			else -> questionPage(interview, set)
@@ -189,38 +200,46 @@ private fun show(interview: Interview): ActionReply {
 	)
 }
 
-/** The manifest's page again, filled in from [interview]; titled as Hammer titles that page. */
-private fun destinationPage(interview: Interview) = Page(
+/**
+ * The manifest's page, filled in from [interview], with a picker in place of the name for an existing entry;
+ * titled as Hammer titles that page. Neither is required, so that before Hammer 4.1 the user can still change
+ * where the answers go without filling in the one shown; [begin] checks them.
+ */
+private fun firstPage(interview: Interview) = Page(
 	fields = listOf(
 		Field.choice(
 			"to",
 			"Write the answers to",
 			listOf(Field.Option(NEW, "A new entry"), Field.Option(EXISTING, "An existing entry")),
 			default = if (interview.existing) EXISTING else NEW,
+			onChange = true,
 		),
-	),
-	buttons = listOf(Button("next", "Next", primary = true)),
+	) + characterFields(interview, required = false),
+	buttons = if (interview.run) emptyList() else listOf(Button("next", "Next", primary = true)),
 	state = stateOf(interview),
 )
 
-/** The page saying who the character is, by a new entry's name or picking an existing one, and the set. */
+/** The page saying who the character is, for a first page that lacked the name or the picker. */
 private fun characterPage(interview: Interview) = Page(
-	fields = listOf(
-		if (interview.existing) {
-			Field.entity(
-				"entry", "Character", required = true,
-				kinds = listOf("entry"), entryTypes = listOf("person"), default = interview.entry,
-			)
-		} else {
-			Field.text("name", "Name", required = true, default = interview.name)
-		},
-		Field.choice("set", "Interview", setOptions(), default = interview.set),
-	),
+	fields = characterFields(interview, required = true),
 	buttons = listOf(
 		Button("back", "Back", validate = false),
 		Button("next", "Next", primary = true),
 	),
 	state = stateOf(interview),
+)
+
+/** Who the character is, by a new entry's name or picking an existing one, and the set. */
+private fun characterFields(interview: Interview, required: Boolean) = listOf(
+	if (interview.existing) {
+		Field.entity(
+			"entry", "Character", required = required,
+			kinds = listOf("entry"), entryTypes = listOf("person"), default = interview.entry,
+		)
+	} else {
+		Field.text("name", "Name", required = required, default = interview.name)
+	},
+	Field.choice("set", "Interview", setOptions(), default = interview.set),
 )
 
 private fun setOptions(): List<Field.Option> =
@@ -252,7 +271,7 @@ private fun reviewPage(interview: Interview, set: QuestionSet): Page {
 	val text = entryText(interview, set)
 	val (markdown, write) = when {
 		!interview.existing ->
-			text.ifEmpty { "No question has an answer, so the entry for ${interview.name} will have no text." } to "Create entry"
+			text.ifEmpty { "No question has an answer, so the entry for ${markdownText(interview.name)} will have no text." } to "Create entry"
 		text.isEmpty() -> "No question has an answer, so there is nothing to add to the entry." to null
 		else -> "*This will be added to the end of the entry, after the text it already has.*\n\n$text" to "Add to entry"
 	}

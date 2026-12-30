@@ -2227,9 +2227,9 @@ dependencies = [
 
 [[package]]
 name = "hammer-plugin-kit"
-version = "1.0.0"
+version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "298251bf1f8e7284a06bfcedac94b0e5f969b883d7b6694cc321e60fa26f5b2e"
+checksum = "c26df5b08cc557faa7648a53d2b4408390a5121713f4bed185520a474700ab74"
 dependencies = [
  "getrandom 0.3.4",
  "serde",

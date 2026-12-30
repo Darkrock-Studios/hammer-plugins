@@ -10,6 +10,7 @@ import hammer.ActionRequest
 import hammer.EntityRef
 import hammer.OperationException
 import hammer.input
+import hammer.markdownText
 import hammer.ops.Hammer
 import hammer.ops.SceneKind
 import hammer.ops.SceneNode
@@ -162,11 +163,3 @@ private fun place(scene: PlacedScene): String {
 private fun open(id: Int?, meeting: Meeting?): ActionReply =
 	if (id != null && meeting != null && id in meeting.scenes) ActionReply(open = Open("scene", id))
 	else ActionReply(errors = mapOf("" to "That scene is not one they share. Go back and find them again."))
-
-/** [text] as it should read, with the characters that would format it escaped. */
-private fun markdownText(text: String): String = buildString {
-	for (c in text) {
-		if (c in "\\*_`[]<>#|~=") append('\\')
-		append(c)
-	}
-}

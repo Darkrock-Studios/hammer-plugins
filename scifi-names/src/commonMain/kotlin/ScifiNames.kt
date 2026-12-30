@@ -9,9 +9,10 @@
 // those of <list>.txt, [list] one of its lines as it is, # a digit, and @ a capital letter. A list is
 // the style's, or else the kind's, for all its styles. A style's long.txt holds the patterns of its
 // names' long form, in which * is the name. Adding a style is a directory and an option in the
-// manifest's style field for the action.
+// manifest's style field for the action and in STYLES.
 import hammer.ActionReply
 import hammer.ActionReply.Button
+import hammer.ActionReply.Field
 import hammer.ActionReply.Page
 import hammer.ActionRequest
 import hammer.OperationException
@@ -23,7 +24,9 @@ import hammer.state
 import hammer.stateOf
 import kotlin.random.Random
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.put
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.longOrNull
 
 const val MAX_NAMES = 20
 
@@ -140,13 +143,66 @@ class NamesState(val seed: Long, val options: NamesInput, val added: Int = 0) {
 	fun isAdded(index: Int) = added and (1 shl index) != 0
 }
 
-/** The page listing [names] from [state], those added marked, with a button to add each of the rest as a [type]. */
-fun page(state: NamesState, type: EntryKind, names: List<String>, message: String? = null): ActionReply {
+/** Each kind's `style` field: its label and options. */
+private val STYLES = mapOf(
+	"characters" to ("Kind" to listOf(
+		Field.Option("harsh", "Alien, harsh"),
+		Field.Option("liquid", "Alien, flowing"),
+		Field.Option("sibilant", "Alien, hissing"),
+		Field.Option("clipped", "Alien, clipped"),
+		Field.Option("handles", "Handle"),
+		Field.Option("designations", "Machine designation"),
+	)),
+	"worlds" to ("Style" to listOf(
+		Field.Option("stars", "Like the stars"),
+		Field.Option("settled", "Colonies and stations"),
+		Field.Option("catalogue", "Catalogue designations"),
+	)),
+	"things" to ("Kind" to listOf(
+		Field.Option("naval", "Ship, naval"),
+		Field.Option("lyrical", "Ship, lyrical"),
+		Field.Option("working", "Ship, working"),
+		Field.Option("corporations", "Company"),
+	)),
+)
+
+/**
+ * The manifest's fields for a [kind], starting with [options]. Changing a choice or the toggle makes a new list
+ * at once from Hammer 4.1, and before it, or for the count, More names does.
+ */
+private fun fields(kind: String, options: NamesInput): List<Field> {
+	val (label, styles) = STYLES.getValue(kind)
+	return listOfNotNull(
+		Field.choice("style", label, styles, default = options.style, onChange = true),
+		Field.int("count", "How many", default = options.count, min = 1, max = MAX_NAMES),
+		// A world has no long form.
+		Field.bool("long", "Long form", default = options.long, onChange = true).takeIf { kind != "worlds" },
+	)
+}
+
+/**
+ * The options in the page's fields, each as [last] has it when the page lacks it, as one from an earlier
+ * version does. A change call comes before Hammer checks the count.
+ */
+private fun ActionRequest.options(last: NamesInput): NamesInput {
+	fun value(key: String) = input[key] as? JsonPrimitive
+	fun text(key: String) = value(key)?.takeIf { it.isString }?.content
+	return NamesInput(
+		style = text("style") ?: last.style,
+		count = value("count")?.takeUnless { it.isString }?.longOrNull?.coerceIn(1, MAX_NAMES.toLong())?.toInt() ?: last.count,
+		long = value("long")?.booleanOrNull ?: last.long,
+	)
+}
+
+/** The page listing a [kind]'s [names] from [state], those added marked, with a button to add each of the rest, and [options] in its fields. */
+fun page(state: NamesState, kind: String, names: List<String>, options: NamesInput = state.options, message: String? = null): ActionReply {
 	val list = names.withIndex().joinToString("\n") { (i, name) -> if (state.isAdded(i)) "- $name (added)" else "- $name" }
-	val buttons = names.withIndex().filterNot { state.isAdded(it.index) }.map { (i, name) -> Button("add:$i", name, inline = true) }
+	// Adding a name takes nothing from the fields, so what is in them does not stop it.
+	val buttons = names.withIndex().filterNot { state.isAdded(it.index) }.map { (i, name) -> Button("add:$i", name, inline = true, validate = false) }
 	return ActionReply(
 		Page(
-			markdown = "Press a name to add it to the encyclopedia as a ${type.name.lowercase()}.\n\n$list\n",
+			markdown = "Press a name to add it to the encyclopedia as a ${KINDS.getValue(kind).name.lowercase()}.\n\n$list\n",
+			fields = fields(kind, options),
 			buttons = buttons + Button("more", "More names"),
 			state = stateOf(state),
 		),
@@ -157,18 +213,19 @@ fun page(state: NamesState, type: EntryKind, names: List<String>, message: Strin
 fun names(request: ActionRequest): ActionReply {
 	val kind = request.action
 	val type = KINDS[kind] ?: error("There is no such action")
-	fun fresh(options: NamesInput) = NamesState(Random.nextLong(), options).let { page(it, type, generate(it.seed, kind, options)) }
-	val button = request.button ?: return fresh(request.input())
-	// Only the manifest's page has the options, which Hammer remembers for running the action again.
+	fun fresh(options: NamesInput) = NamesState(Random.nextLong(), options).let { page(it, kind, generate(it.seed, kind, options)) }
+	val button = request.button
+	if (button == null && request.changed == null) return fresh(request.input())
 	val state = request.state<NamesState>() ?: return ActionReply.message("That list of names is out of date; run the action again")
-	// A button's id is "add:<index>", or "more".
-	if (!button.startsWith("add:")) return fresh(state.options)
+	val options = request.options(state.options)
+	// A button's id is "add:<index>", or "more"; a field changed has none.
+	if (button?.startsWith("add:") != true) return fresh(options)
 	val names = generate(state.seed, kind, state.options)
 	val index = button.removePrefix("add:").toIntOrNull()?.takeIf { it in names.indices } ?: error("That name is no longer in the list")
 	val name = names[index]
 	return try {
 		Hammer.entry.create(request.project, name, type, text = "")
-		page(NamesState(state.seed, state.options, state.added or (1 shl index)), type, names, "Added $name to the encyclopedia")
+		page(NamesState(state.seed, state.options, state.added or (1 shl index)), kind, names, options, "Added $name to the encyclopedia")
 	} catch (e: OperationException) {
 		ActionReply(errors = mapOf("" to e.message.orEmpty()))
 	}
