@@ -1,6 +1,6 @@
 id = "encyclopedia-import"
 name = "Encyclopedia Import"
-version = "1.0.0"
+version = "1.1.0"
 api = 1
 description = "Copies encyclopedia entries, with their images, tags, and aliases, from another project into this one, such as a book's sequel. Needs Hammer 4.1 or later."
 
